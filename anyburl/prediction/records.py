@@ -6,8 +6,8 @@ from torch import Tensor
 
 from ..core import BodyChain
 from ..exceptions import ConfigurationError
-from ..rule import RuleType
-from ..rule.quality import NO_UNSEEN_NEGATIVES
+from ..rule import Rule, RuleMetrics, RuleType
+from ..rule.quality import NO_UNSEEN_NEGATIVES, corrected_confidence
 from .scoring import ConfidenceAggregation, GroundingWeighting
 
 __all__ = [
@@ -18,6 +18,9 @@ __all__ = [
     "RuleFiring",
     "format_chain",
 ]
+
+NO_LENGTH_PENALTY: float = 1.0
+UNPENALISED_BODY_LENGTH: int = 1
 
 
 def format_chain(chain: BodyChain) -> str:
@@ -49,16 +52,21 @@ class PredictionConfig:
     unseen_negatives : int
         Assumed incorrect predictions added to each rule's denominator
         before scoring. Zero scores rules by their raw confidence.
+    length_penalty : float
+        Factor in ``(0, 1]`` a rule's confidence is multiplied by for each
+        body atom beyond the first. One leaves confidences unchanged.
 
     Raises
     ------
     ConfigurationError
-        If ``unseen_negatives`` is negative.
+        If ``unseen_negatives`` is negative or ``length_penalty`` is
+        outside ``(0, 1]``.
     """
 
     grounding_weighting: GroundingWeighting = GroundingWeighting.LOG_COUNT
     aggregation: ConfidenceAggregation = ConfidenceAggregation.NOISY_OR
     unseen_negatives: int = NO_UNSEEN_NEGATIVES
+    length_penalty: float = NO_LENGTH_PENALTY
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
@@ -66,6 +74,31 @@ class PredictionConfig:
             raise ConfigurationError(
                 f"unseen_negatives must be non-negative, got {self.unseen_negatives}"
             )
+        if not 0.0 < self.length_penalty <= NO_LENGTH_PENALTY:
+            raise ConfigurationError(
+                f"length_penalty must be in (0, 1], got {self.length_penalty}"
+            )
+
+    def rule_confidence(self, rule: Rule, metrics: RuleMetrics) -> float:
+        """Return the confidence a rule ranks candidates with.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule, whose body length sets the penalty.
+        metrics : RuleMetrics
+            The rule's quality metrics.
+
+        Returns
+        -------
+        float
+            The corrected confidence, times ``length_penalty`` per body atom
+            beyond the first.
+        """
+        extra_atoms = len(rule.body) - UNPENALISED_BODY_LENGTH
+        return corrected_confidence(metrics, self.unseen_negatives) * (
+            self.length_penalty**extra_atoms
+        )
 
 
 @dataclass(frozen=True, slots=True)

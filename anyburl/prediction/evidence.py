@@ -100,7 +100,7 @@ class RuleEvidence:
         tail_sides, head_sides = build_chain_sides(
             results,
             build_groundings(graph, results),
-            config.unseen_negatives,
+            config,
         )
         self._tail_batch = ChainSideBatch.build(tail_sides, self._num_tails)
         self._head_batch = ChainSideBatch.build(head_sides, self._num_heads)
