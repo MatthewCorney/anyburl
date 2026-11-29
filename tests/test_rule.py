@@ -249,6 +249,33 @@ def test_generalize_2step_path_produces_three_rules() -> None:
     assert RuleType.AC1 in rule_types
 
 
+@pytest.mark.parametrize(
+    ("max_ac1_length", "expected_types"),
+    [
+        (None, [RuleType.CYCLIC, RuleType.AC1, RuleType.AC1]),
+        (2, [RuleType.CYCLIC, RuleType.AC1, RuleType.AC1]),
+        (1, [RuleType.CYCLIC]),
+    ],
+    ids=["unbounded", "at_limit", "over_limit"],
+)
+def test_generalize_caps_ac1_body_length(
+    max_ac1_length: int | None, expected_types: list[RuleType]
+) -> None:
+    generalizer = RuleGeneralizer(max_ac1_length=max_ac1_length)
+    path = [(0, "person", "born_in"), (1, "city", "near"), (2, "city", "")]
+
+    rules = generalizer.generalize(
+        path, target_relation="lives_in", head_type="person", tail_type="city"
+    )
+
+    assert [r.rule_type for r in rules] == expected_types
+
+
+def test_generalizer_rejects_nonpositive_ac1_length() -> None:
+    with pytest.raises(ConfigurationError, match="max_ac1_length"):
+        RuleGeneralizer(max_ac1_length=0)
+
+
 def test_generalize_1step_same_relation_filters_tautological() -> None:
     """A walk along the target edge itself only yields tautologies."""
     generalizer = RuleGeneralizer()
