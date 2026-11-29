@@ -10,9 +10,9 @@ from torch import Tensor
 
 from ..core import BodyChain
 from ..rule import RuleType, TermKind, aggregate_confidence
-from ..rule.quality import corrected_confidence
 from ..rule_evaluation import RuleSet
 from .grounding import ChainGrounding, body_chain_key
+from .records import PredictionConfig
 
 __all__ = [
     "ChainSide",
@@ -116,7 +116,7 @@ class _ChainConfidences:
 def build_chain_sides(
     results: RuleSet,
     groundings: Mapping[BodyChain, ChainGrounding],
-    unseen_negatives: int,
+    config: PredictionConfig,
 ) -> tuple[list[ChainSide], list[ChainSide]]:
     """Group rules by body chain into tail-scoring and head-scoring sides.
 
@@ -126,8 +126,8 @@ def build_chain_sides(
         Rules with their metrics. Acyclic rules are ignored.
     groundings : Mapping[BodyChain, ChainGrounding]
         Grounding per body chain.
-    unseen_negatives : int
-        Assumed incorrect predictions added to each rule's denominator.
+    config : PredictionConfig
+        How each rule's confidence is derived from its metrics.
 
     Returns
     -------
@@ -135,7 +135,7 @@ def build_chain_sides(
         Sides for scoring tails given a head, and heads given a tail, in
         the same chain order. Cyclic chains come first.
     """
-    collected = _collect_confidences(results, unseen_negatives)
+    collected = _collect_confidences(results, config)
     tail_sides: list[ChainSide] = []
     head_sides: list[ChainSide] = []
 
@@ -173,12 +173,14 @@ def build_chain_sides(
     return tail_sides, head_sides
 
 
-def _collect_confidences(results: RuleSet, unseen_negatives: int) -> _ChainConfidences:
+def _collect_confidences(
+    results: RuleSet, config: PredictionConfig
+) -> _ChainConfidences:
     """Collect cyclic and AC1 rule confidences per body chain."""
     collected = _ChainConfidences()
     for rule, metrics in results:
         key = body_chain_key(rule)
-        confidence = corrected_confidence(metrics, unseen_negatives)
+        confidence = config.rule_confidence(rule, metrics)
         match rule.rule_type:
             case RuleType.CYCLIC:
                 collected.cyclic[key].append(confidence)

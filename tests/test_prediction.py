@@ -391,3 +391,43 @@ class TestUnseenNegatives:
 
         assert raw[1] > raw[2]
         assert corrected[2] > corrected[1]
+
+
+class TestLengthPenalty:
+    @pytest.mark.parametrize("length_penalty", [0.0, -0.5, 1.5])
+    def test_out_of_range_length_penalty_raises(self, length_penalty: float) -> None:
+        with pytest.raises(ConfigurationError, match="length_penalty"):
+            PredictionConfig(length_penalty=length_penalty)
+
+    def test_scales_confidence_per_extra_body_atom(self) -> None:
+        config = PredictionConfig(length_penalty=0.5)
+        metrics = RuleMetrics(8, 0.8, 0.1, 10)
+
+        assert config.rule_confidence(_works_in_rule(), metrics) == pytest.approx(0.8)
+        assert config.rule_confidence(cyclic_born_in_near(), metrics) == pytest.approx(
+            0.4
+        )
+
+    def test_length_penalty_reorders_candidates(
+        self, two_chain_graph: HeteroGraph
+    ) -> None:
+        """A two-atom 0.9 rule falls below a one-atom 0.6 rule at penalty 0.5."""
+        results = RuleSet.of(
+            [
+                (cyclic_born_in_near(), RuleMetrics(90, 0.9, 0.1, 100)),
+                (_works_in_rule(), RuleMetrics(60, 0.6, 0.1, 100)),
+            ]
+        )
+
+        def tail_scores(length_penalty: float) -> torch.Tensor:
+            config = PredictionConfig(
+                grounding_weighting=GroundingWeighting.ONCE,
+                aggregation=ConfidenceAggregation.MAXIMUM,
+                length_penalty=length_penalty,
+            )
+            return RulePredictor(two_chain_graph, results, config=config).score_tails(0)
+
+        unpenalised, penalised = tail_scores(1.0), tail_scores(0.5)
+
+        assert unpenalised[1] > unpenalised[2]
+        assert penalised[2] > penalised[1]
