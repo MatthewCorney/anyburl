@@ -1,11 +1,14 @@
 """Tests for the end-to-end AnyBURL pipeline."""
 
+from dataclasses import replace
+
 import pytest
 from torch_geometric.data import HeteroData
 
 from anyburl import AnyBURL, AnyBURLConfig, AnytimeConfig
 from anyburl.exceptions import ConfigurationError, NotFittedError
 from anyburl.graph import HeteroGraph
+from anyburl.rule import RuleType
 
 LIVES_IN = ("person", "lives_in", "city")
 CONFIG = AnyBURLConfig(
@@ -34,6 +37,26 @@ class TestFit:
         assert from_data.results
         assert from_graph.results == from_data.results
         assert from_graph.rules == from_data.rules
+
+    def test_default_drops_only_multi_atom_ac1_rules(
+        self, simple_hetero_data: HeteroData
+    ) -> None:
+        unbounded = AnyBURL(replace(CONFIG, max_ac1_length=None)).fit(
+            simple_hetero_data
+        )
+        capped = AnyBURL(CONFIG).fit(simple_hetero_data)
+
+        expected = [
+            rule
+            for rule in unbounded.rules
+            if rule.rule_type is not RuleType.AC1 or len(rule.body) <= 1
+        ]
+        assert len(expected) < len(unbounded.rules)
+        assert capped.rules == expected
+
+    def test_rejects_nonpositive_max_ac1_length(self) -> None:
+        with pytest.raises(ConfigurationError, match="max_ac1_length"):
+            AnyBURLConfig(max_ac1_length=0)
 
 
 class TestPredict:

@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from ..exceptions import InvalidRuleError
+from ..exceptions import ConfigurationError, InvalidRuleError
 from .model import Atom, PathStep, Rule, RuleType, Term, classify_rule
 
 __all__ = ["RuleGeneralizer"]
@@ -11,6 +11,7 @@ __all__ = ["RuleGeneralizer"]
 SUBJECT_VARIABLE: str = "X"
 OBJECT_VARIABLE: str = "Y"
 INTERMEDIATE_VARIABLE_PREFIX: str = "Z"
+MIN_AC1_LENGTH: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +30,25 @@ class RuleGeneralizer:
     Given a path (a sequence of concrete entity-relation steps), the
     generalizer replaces entities with variables to produce AC1 and cyclic
     rules.
+
+    Parameters
+    ----------
+    max_ac1_length : int | None
+        Longest AC1 body to produce, in atoms; ``None`` produces AC1 rules
+        of every walk length. Cyclic rules are not limited.
+
+    Raises
+    ------
+    ConfigurationError
+        If ``max_ac1_length`` is less than one.
     """
+
+    def __init__(self, *, max_ac1_length: int | None = None) -> None:
+        if max_ac1_length is not None and max_ac1_length < MIN_AC1_LENGTH:
+            raise ConfigurationError(
+                f"max_ac1_length must be at least 1, got {max_ac1_length}"
+            )
+        self._max_ac1_length = max_ac1_length
 
     def generalize(
         self,
@@ -41,7 +60,8 @@ class RuleGeneralizer:
     ) -> Sequence[Rule]:
         """Generalize a walk path into one or more Horn rules.
 
-        A single path can produce a cyclic rule and two AC1 rules. The path
+        A single path can produce a cyclic rule and two AC1 rules, the latter
+        only when the body is within ``max_ac1_length``. The path
         represents a walk from the head entity to the tail entity of a
         target triple.
 
@@ -81,11 +101,16 @@ class RuleGeneralizer:
         )
         cyclic = self._create_cyclic_rule(path, ctx)
         rules = [] if cyclic is None else [cyclic]
-        rules.extend(
-            self._create_ac1_rule(path, ctx, ground_subject=ground_subject)
-            for ground_subject in (True, False)
-        )
+        if self._allows_ac1(body_length=len(path) - 1):
+            rules.extend(
+                self._create_ac1_rule(path, ctx, ground_subject=ground_subject)
+                for ground_subject in (True, False)
+            )
         return [r for r in rules if not r.is_tautological]
+
+    def _allows_ac1(self, *, body_length: int) -> bool:
+        """Return whether AC1 rules with this many body atoms are produced."""
+        return self._max_ac1_length is None or body_length <= self._max_ac1_length
 
     def _assign_variables(
         self,

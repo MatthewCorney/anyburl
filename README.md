@@ -17,7 +17,8 @@ quality thresholds for explainable link prediction.
 In scope:
 
 - Heterogeneous PyG graphs; entities are identified by `(id, node_type)`.
-- Cyclic and AC1 chain rules of any body length, plus length-one acyclic
+- Cyclic chain rules of any body length and AC1 chain rules up to
+  `AnyBURLConfig.max_ac1_length` atoms (default 1), plus length-one acyclic
   rules (`r(X, c) :- b(X, d)` and `r(X, c) :- b(X, A)`; opt-in through
   `AnyBURLConfig.acyclic_samples_per_end`). Here `RuleType.AC1` is a
   constant head over an all-variable chain; the paper's AC1 and AC2 rules

@@ -56,6 +56,7 @@ logger = get_logger(__name__)
 DEFAULT_PIPELINE_SAMPLE_SIZE: int = 2000
 DEFAULT_PIPELINE_MAX_WALK_LENGTH: int = 4
 DEFAULT_PIPELINE_MAX_WALK_ATTEMPTS: int = 700
+DEFAULT_MAX_AC1_LENGTH: int = 1
 NO_ACYCLIC_SAMPLES: int = 0
 
 
@@ -96,6 +97,10 @@ class AnyBURLConfig:
         Minimum head coverage threshold for rule filtering.
     per_type_thresholds : Mapping[RuleType, RuleThresholds]
         Floors replacing the defaults for the named rule types.
+    max_ac1_length : int | None
+        Longest AC1 rule body learned from walks, in atoms; ``None`` learns
+        AC1 rules of every walk length. Longer AC1 bodies hold for almost
+        any entity, so they mostly add noise.
     acyclic_samples_per_end : int
         One-step walks drawn from each endpoint of every sampled triple and
         generalized into acyclic rules. Zero learns no acyclic rules.
@@ -105,7 +110,8 @@ class AnyBURLConfig:
     Raises
     ------
     ConfigurationError
-        If ``acyclic_samples_per_end`` is negative.
+        If ``acyclic_samples_per_end`` is negative or ``max_ac1_length``
+        is less than one.
     """
 
     sample_size: int = DEFAULT_PIPELINE_SAMPLE_SIZE
@@ -126,6 +132,7 @@ class AnyBURLConfig:
     min_head_coverage: float = DEFAULT_MIN_HEAD_COVERAGE
     per_type_thresholds: Mapping[RuleType, RuleThresholds] = field(default_factory=dict)
 
+    max_ac1_length: int | None = DEFAULT_MAX_AC1_LENGTH
     acyclic_samples_per_end: int = NO_ACYCLIC_SAMPLES
 
     seed: int = DEFAULT_RANDOM_SEED
@@ -137,6 +144,11 @@ class AnyBURLConfig:
                 "acyclic_samples_per_end must be non-negative, "
                 f"got {self.acyclic_samples_per_end}"
             )
+        self.generalizer()
+
+    def generalizer(self) -> RuleGeneralizer:
+        """Return the generalizer that turns walk paths into rules."""
+        return RuleGeneralizer(max_ac1_length=self.max_ac1_length)
 
     def sampler_config(self, *, seed_offset: int = 0) -> SamplerConfig:
         """Return the sampler configuration, seeded with ``seed + seed_offset``."""
@@ -446,7 +458,7 @@ class AnyBURL:
         return MiningStages(
             sample_batch=sample_batch,
             walker_for_length=walker_for_length,
-            generalizer=RuleGeneralizer(),
+            generalizer=cfg.generalizer(),
             evaluator=RuleEvaluator(graph, cfg.rule_config()),
         )
 
@@ -479,7 +491,7 @@ class AnyBURL:
 
     def _generalize(self) -> None:
         """Generalize walk paths into deduplicated Horn rules."""
-        generalizer = RuleGeneralizer()
+        generalizer = self.config.generalizer()
         unique: dict[Rule, None] = {}
         for step in self.acyclic_steps:
             for rule in generalize_acyclic(step):
