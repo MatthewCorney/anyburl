@@ -54,6 +54,8 @@ class NumbaGraphView:
         Relation name for each edge-type id (decode table).
     node_type_to_id : dict[str, int]
         Inverse of ``node_type_names``.
+    edge_type_to_id : dict[EdgeTypeTuple, int]
+        Edge-type id of each included edge type.
     """
 
     crow_all: NDArray[np.int64]
@@ -66,6 +68,7 @@ class NumbaGraphView:
     node_type_names: tuple[str, ...]
     edge_relation_names: tuple[str, ...]
     node_type_to_id: dict[str, int]
+    edge_type_to_id: dict[EdgeTypeTuple, int]
 
 
 def build_numba_graph_view(graph: HeteroGraph) -> NumbaGraphView:
@@ -105,6 +108,7 @@ def build_numba_graph_view(graph: HeteroGraph) -> NumbaGraphView:
         node_type_names=node_type_names,
         edge_relation_names=tuple(et[1] for et in edge_types),
         node_type_to_id=node_type_to_id,
+        edge_type_to_id=dict(tables.edge_type_to_id),
     )
 
 

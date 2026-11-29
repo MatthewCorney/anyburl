@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from ..core import DEFAULT_RANDOM_SEED, Triple
+from ..core import DEFAULT_RANDOM_SEED, EdgeTypeTuple, Triple
 from ..exceptions import ConfigurationError
 from ..rule import PathStep
 
@@ -28,10 +28,28 @@ class WalkStrategy(StrEnum):
         type can still reach the walk's target type within the remaining
         steps. Removes only hopeless continuations, though it changes the
         distribution over the successful paths that remain.
+    UNIFORM_EDGE : str
+        Every outgoing edge of the current node is equally likely, whatever
+        its type, as in AnyBURL. Unlike ``UNIFORM``, a step never picks an
+        edge type the node has no edge of, so walks on graphs with many edge
+        types succeed far more often.
+    UNIFORM_PRESENT_TYPE : str
+        Every edge type the current node has at least one edge of is
+        equally likely, then every edge of the chosen type. Like
+        ``UNIFORM_EDGE`` a step never fails; like ``UNIFORM`` it spreads
+        over relations instead of following the node's most common one.
     """
 
     UNIFORM = "uniform"
     REACHABILITY_PRUNED = "reachability_pruned"
+    UNIFORM_EDGE = "uniform_edge"
+    UNIFORM_PRESENT_TYPE = "uniform_present_type"
+
+
+MERGED_STRATEGIES: frozenset[WalkStrategy] = frozenset(
+    {WalkStrategy.UNIFORM_EDGE, WalkStrategy.UNIFORM_PRESENT_TYPE}
+)
+"""Strategies that draw among the current node's actual edges."""
 
 
 class EdgeWeighting(StrEnum):
@@ -53,6 +71,40 @@ class EdgeWeighting(StrEnum):
     INVERSE_FREQUENCY = "inverse_frequency"
 
 
+class WalkEnding(StrEnum):
+    """How a walk arrives at the target tail.
+
+    Attributes
+    ----------
+    REACH_TAIL : str
+        Steps are all random; an attempt succeeds when one lands on the tail
+        after at least the minimum length.
+    CLOSE_CYCLE : str
+        An attempt draws a length between the minimum and maximum, takes all
+        but the last step at random, and ends with an edge to the tail of any
+        relation, as in AnyBURL. It fails when there is no such edge.
+    """
+
+    REACH_TAIL = "reach_tail"
+    CLOSE_CYCLE = "close_cycle"
+
+
+class TargetEdgeUse(StrEnum):
+    """Whether a walk may traverse the edge of the triple it starts from.
+
+    Attributes
+    ----------
+    ALLOWED : str
+        The target edge is an ordinary step.
+    EXCLUDED : str
+        A walk stepping along the target edge, or along its declared inverse
+        edge in reverse, fails, as in AnyBURL.
+    """
+
+    ALLOWED = "allowed"
+    EXCLUDED = "excluded"
+
+
 @dataclass(frozen=True, slots=True)
 class WalkConfig:
     """Configuration for random walks on the knowledge graph.
@@ -71,6 +123,14 @@ class WalkConfig:
         How candidate edge types are weighted.
     seed : int
         Random seed for reproducibility.
+    ending : WalkEnding
+        How a walk arrives at the target tail.
+    target_edge_use : TargetEdgeUse
+        Whether walks may traverse the target triple's own edge.
+    inverse_edge_types : tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...]
+        ``(edge_type, inverse)`` pairs: ``inverse`` stores each edge of
+        ``edge_type`` reversed, so excluding a target edge also excludes its
+        reversed copy.
 
     Raises
     ------
@@ -84,6 +144,9 @@ class WalkConfig:
     strategy: WalkStrategy = WalkStrategy.UNIFORM
     edge_weighting: EdgeWeighting = EdgeWeighting.UNIFORM
     seed: int = DEFAULT_RANDOM_SEED
+    ending: WalkEnding = WalkEnding.REACH_TAIL
+    target_edge_use: TargetEdgeUse = TargetEdgeUse.ALLOWED
+    inverse_edge_types: tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...] = ()
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
@@ -103,6 +166,15 @@ class WalkConfig:
         if self.max_attempts < 1:
             raise ConfigurationError(
                 f"max_attempts must be positive, got {self.max_attempts}"
+            )
+        if (
+            self.strategy in MERGED_STRATEGIES
+            and self.edge_weighting is not EdgeWeighting.UNIFORM
+        ):
+            raise ConfigurationError(
+                f"the {self.strategy.value} strategy draws among the node's own "
+                "edges; edge_weighting must be uniform, "
+                f"got {self.edge_weighting.value}"
             )
 
 

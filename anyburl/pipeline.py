@@ -42,7 +42,9 @@ from .walk import (
     EdgeWeighting,
     NumbaWalkEngine,
     PathWalker,
+    TargetEdgeUse,
     WalkConfig,
+    WalkEnding,
     WalkStrategy,
 )
 from .walk.base import DEFAULT_MIN_WALK_LENGTH
@@ -79,6 +81,13 @@ class AnyBURLConfig:
         Which edge types are candidates at each walk step.
     edge_weighting : EdgeWeighting
         How candidate edge types are weighted at each walk step.
+    walk_ending : WalkEnding
+        How each walk arrives at the sampled triple's tail.
+    target_edge_use : TargetEdgeUse
+        Whether walks may traverse the sampled triple's own edge.
+    inverse_edge_types : tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...]
+        ``(edge_type, inverse)`` pairs naming each edge type's reversed
+        copy, so excluding a target edge also excludes its reversed copy.
     min_support : int
         Minimum support threshold for rule filtering.
     min_confidence : float
@@ -108,6 +117,9 @@ class AnyBURLConfig:
     max_walk_attempts: int = DEFAULT_PIPELINE_MAX_WALK_ATTEMPTS
     walk_strategy: WalkStrategy = WalkStrategy.UNIFORM
     edge_weighting: EdgeWeighting = EdgeWeighting.UNIFORM
+    walk_ending: WalkEnding = WalkEnding.REACH_TAIL
+    target_edge_use: TargetEdgeUse = TargetEdgeUse.ALLOWED
+    inverse_edge_types: tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...] = ()
 
     min_support: int = DEFAULT_MIN_SUPPORT
     min_confidence: float = DEFAULT_MIN_CONFIDENCE
@@ -144,6 +156,9 @@ class AnyBURLConfig:
             strategy=self.walk_strategy,
             edge_weighting=self.edge_weighting,
             seed=self.seed,
+            ending=self.walk_ending,
+            target_edge_use=self.target_edge_use,
+            inverse_edge_types=self.inverse_edge_types,
         )
 
     def rule_config(self) -> RuleConfig:
