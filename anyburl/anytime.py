@@ -1,8 +1,9 @@
 """The anytime mining loop: mine rules by length within a time budget.
 
-Mining proceeds by rule length, shortest first. Within a length, batches are
-drawn until the rules coming back are overwhelmingly ones already known
-(*saturation*), then mining moves to the next length. The run is bounded by a
+Mining proceeds in slices: one batch of walks at a single rule length. A
+scheduler (:mod:`anyburl.reinforced`) picks each slice's length, by default
+shortest first. A length is retired once the rules coming back are
+overwhelmingly ones already known (*saturation*). The run is bounded by a
 wall-clock budget, and each batch is evaluated as it lands, so the rule set is
 usable whenever the run stops.
 """
@@ -10,10 +11,19 @@ usable whenever the run stops.
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import assert_never
 
 from ._logging import get_logger
-from .core import Triple
+from .core import DEFAULT_RANDOM_SEED, Triple
 from .exceptions import ConfigurationError
+from .reinforced import (
+    EpsilonGreedyScheduler,
+    LengthPolicy,
+    LengthScheduler,
+    ShortestFirstScheduler,
+    SliceOutcome,
+    slice_reward,
+)
 from .rule import PathStep, Rule, RuleGeneralizer, RuleMetrics
 from .rule_evaluation import RuleEvaluator, RuleSet
 from .walk import PathWalker
@@ -37,6 +47,8 @@ DEFAULT_SATURATION: float = 0.01
 DEFAULT_MIN_RULE_LENGTH: int = 2
 DEFAULT_MAX_RULE_LENGTH: int = 4
 DEFAULT_MIN_BATCHES_PER_LENGTH: int = 1
+DEFAULT_EXPLORATION: float = 0.1
+DEFAULT_EVALUATION_CHUNK: int = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,12 +70,23 @@ class AnytimeConfig:
     min_batches_per_length : int
         Batches to run at a length before saturation may end it, so one
         unlucky batch cannot cut a length short.
+    policy : LengthPolicy
+        How each slice's rule length is chosen.
+    exploration : float
+        Probability of a random length under ``EPSILON_GREEDY``.
+    seed : int
+        Random seed for the exploration draws.
+    evaluation_chunk : int
+        New rules evaluated between budget checks. Long rules take tens of
+        milliseconds each, so checking only between batches overruns the
+        budget; rules left unevaluated when it runs out can be found again.
 
     Raises
     ------
     ConfigurationError
-        If a budget or bound is non-positive, the length range is
-        inverted, or ``saturation`` is outside [0.0, 1.0].
+        If a budget, bound or chunk size is non-positive, the length range is
+        inverted, or ``saturation`` or ``exploration`` is outside
+        [0.0, 1.0].
     """
 
     total_seconds: float = DEFAULT_TOTAL_SECONDS
@@ -71,6 +94,10 @@ class AnytimeConfig:
     max_length: int = DEFAULT_MAX_RULE_LENGTH
     saturation: float = DEFAULT_SATURATION
     min_batches_per_length: int = DEFAULT_MIN_BATCHES_PER_LENGTH
+    policy: LengthPolicy = LengthPolicy.SHORTEST_FIRST
+    exploration: float = DEFAULT_EXPLORATION
+    seed: int = DEFAULT_RANDOM_SEED
+    evaluation_chunk: int = DEFAULT_EVALUATION_CHUNK
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
@@ -95,11 +122,29 @@ class AnytimeConfig:
                 "min_batches_per_length must be positive, got "
                 f"{self.min_batches_per_length}"
             )
+        if self.evaluation_chunk < 1:
+            raise ConfigurationError(
+                f"evaluation_chunk must be positive, got {self.evaluation_chunk}"
+            )
+        if not 0.0 <= self.exploration <= 1.0:
+            raise ConfigurationError(
+                f"exploration must be in [0.0, 1.0], got {self.exploration}"
+            )
 
     @property
     def lengths(self) -> range:
         """Return the rule body lengths to mine, shortest first."""
         return range(self.min_length, self.max_length + 1)
+
+    def scheduler(self) -> LengthScheduler:
+        """Return a fresh scheduler implementing ``policy``."""
+        match self.policy:
+            case LengthPolicy.SHORTEST_FIRST:
+                return ShortestFirstScheduler(self.lengths)
+            case LengthPolicy.EPSILON_GREEDY:
+                return EpsilonGreedyScheduler(self.lengths, self.exploration, self.seed)
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +164,8 @@ class LengthReport:
     saturated : bool
         ``True`` if mining stopped because new rules dried up, ``False``
         if the budget ran out first.
+    reward : float
+        Summed slice rewards, from :func:`~anyburl.reinforced.slice_reward`.
     """
 
     length: int
@@ -126,6 +173,18 @@ class LengthReport:
     new_rules: int
     seconds: float
     saturated: bool
+    reward: float = 0.0
+
+    def after(self, outcome: SliceOutcome, new_rules: int) -> "LengthReport":
+        """Return this report extended by one more slice."""
+        return LengthReport(
+            length=self.length,
+            batches=self.batches + 1,
+            new_rules=self.new_rules + new_rules,
+            seconds=self.seconds + outcome.seconds,
+            saturated=outcome.saturated,
+            reward=self.reward + outcome.reward,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +215,8 @@ class AnytimeReport:
         """Return a short human-readable summary of the run."""
         status = "saturated" if self.completed else "budget exhausted"
         per_length = ", ".join(
-            f"len {r.length}: {r.new_rules} rules in {r.batches} batch(es)"
+            f"len {r.length}: {r.new_rules} rules in {r.batches} batch(es), "
+            f"{r.seconds:.1f}s"
             f"{'' if r.saturated else ' (cut off)'}"
             for r in self.lengths
         )
@@ -202,6 +262,7 @@ class AnytimeLearner:
         self._seen: dict[Rule, None] = {}
         self._batch_index = 0
         self._last_produced = 0
+        self._walkers: dict[int, PathWalker] = {}
 
     @property
     def candidates(self) -> tuple[Rule, ...]:
@@ -219,76 +280,107 @@ class AnytimeLearner:
         """
         started = time.perf_counter()
         deadline = started + self._config.total_seconds
-
+        scheduler = self._config.scheduler()
         results: list[tuple[Rule, RuleMetrics]] = []
-        reports: list[LengthReport] = []
+        reports: dict[int, LengthReport] = {}
 
-        for length in self._config.lengths:
-            if time.perf_counter() >= deadline:
+        while time.perf_counter() < deadline:
+            length = scheduler.next_length()
+            if length is None:
                 break
-            report = self._mine_length(length, deadline, results)
-            reports.append(report)
+            batches = reports[length].batches if length in reports else 0
+            outcome, new_rules = self._mine_slice(length, batches, deadline, results)
+            scheduler.record(outcome)
+            previous = reports.get(length, LengthReport(length, 0, 0, 0.0, False))
+            reports[length] = previous.after(outcome, new_rules)
 
         elapsed = time.perf_counter() - started
         completed = len(reports) == len(self._config.lengths) and all(
-            report.saturated for report in reports
+            report.saturated for report in reports.values()
         )
         anytime_report = AnytimeReport(
-            lengths=tuple(reports), seconds=elapsed, completed=completed
+            lengths=tuple(reports.values()), seconds=elapsed, completed=completed
         )
         logger.info("Anytime mining: %s", anytime_report.describe())
         return RuleSet.of(results), anytime_report
 
-    def _mine_length(
+    def _mine_slice(
         self,
         length: int,
+        batches_before: int,
         deadline: float,
         results: list[tuple[Rule, RuleMetrics]],
-    ) -> LengthReport:
-        """Mine one rule length until saturated or the deadline passes.
+    ) -> tuple[SliceOutcome, int]:
+        """Mine one batch at ``length`` and evaluate the rules it adds.
 
         Parameters
         ----------
         length : int
             Rule body length to mine.
+        batches_before : int
+            Batches already run at this length.
         deadline : float
-            ``perf_counter`` value at which to stop.
+            ``perf_counter`` value at which evaluation stops.
         results : list[tuple[Rule, RuleMetrics]]
             Accumulated passing rules, extended in place so the caller
             holds a usable model at every point in the run.
 
         Returns
         -------
-        LengthReport
-            What this length cost and yielded.
+        tuple[SliceOutcome, int]
+            The slice's outcome and how many new rules it evaluated.
         """
         started = time.perf_counter()
-        walker = self._stages.walker_for_length(length)
-        batches = 0
-        new_rules = 0
-        saturated = False
-
-        while time.perf_counter() < deadline:
-            candidates = self._run_batch(walker)
-            batches += 1
-            new_rules += len(candidates)
-
-            if candidates:
-                results.extend(self._stages.evaluator.evaluate_batch(candidates))
-
-            if batches >= self._config.min_batches_per_length and self._is_saturated(
-                candidates
-            ):
-                saturated = True
-                break
-
-        return LengthReport(
+        candidates = self._run_batch(self._walker(length))
+        kept, evaluated = self._evaluate_until(candidates, deadline)
+        results.extend(kept)
+        saturated = (
+            evaluated == len(candidates)
+            and batches_before + 1 >= self._config.min_batches_per_length
+            and self._is_saturated(candidates)
+        )
+        outcome = SliceOutcome(
             length=length,
-            batches=batches,
-            new_rules=new_rules,
+            reward=slice_reward(kept),
             seconds=time.perf_counter() - started,
             saturated=saturated,
         )
+        return outcome, evaluated
+
+    def _evaluate_until(
+        self, candidates: list[Rule], deadline: float
+    ) -> tuple[list[tuple[Rule, RuleMetrics]], int]:
+        """Evaluate ``candidates`` in chunks until done or past the deadline.
+
+        Parameters
+        ----------
+        candidates : list[Rule]
+            New rules, in the order generalized.
+        deadline : float
+            ``perf_counter`` value after which no further chunk starts.
+
+        Returns
+        -------
+        tuple[list[tuple[Rule, RuleMetrics]], int]
+            Rules that passed the thresholds, and how many candidates were
+            evaluated. The rest are forgotten so a later batch may find them.
+        """
+        chunk = self._config.evaluation_chunk
+        kept: list[tuple[Rule, RuleMetrics]] = []
+        evaluated = 0
+        while evaluated < len(candidates) and time.perf_counter() < deadline:
+            batch = candidates[evaluated : evaluated + chunk]
+            kept.extend(self._stages.evaluator.evaluate_batch(batch).pairs)
+            evaluated += len(batch)
+        for rule in candidates[evaluated:]:
+            del self._seen[rule]
+        return kept, evaluated
+
+    def _walker(self, length: int) -> PathWalker:
+        """Return the walker for ``length``, built once per length."""
+        if length not in self._walkers:
+            self._walkers[length] = self._stages.walker_for_length(length)
+        return self._walkers[length]
 
     def _run_batch(self, walker: PathWalker) -> list[Rule]:
         """Sample, walk and generalize one batch, keeping only unseen rules.

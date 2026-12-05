@@ -1,6 +1,8 @@
 """Tests for the anytime mining loop."""
 
+import time
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -12,8 +14,9 @@ from anyburl.anytime import (
 from anyburl.core import Triple
 from anyburl.exceptions import ConfigurationError
 from anyburl.graph import HeteroGraph
-from anyburl.rule import PathStep, RuleConfig, RuleGeneralizer
-from anyburl.rule_evaluation import RuleEvaluator
+from anyburl.reinforced import LengthPolicy
+from anyburl.rule import PathStep, Rule, RuleConfig, RuleGeneralizer
+from anyburl.rule_evaluation import RuleEvaluator, RuleSet
 from anyburl.walk import PathWalker
 
 TARGET = Triple(
@@ -162,8 +165,69 @@ def test_report_describes_the_run(
         ({"min_length": 4, "max_length": 2}, "is below min_length"),
         ({"saturation": 1.5}, "saturation must be in"),
         ({"min_batches_per_length": 0}, "min_batches_per_length must be positive"),
+        ({"exploration": -0.1}, "exploration must be in"),
+        ({"evaluation_chunk": 0}, "evaluation_chunk must be positive"),
     ],
 )
 def test_invalid_config_is_rejected(kwargs: dict[str, object], message: str) -> None:
     with pytest.raises(ConfigurationError, match=message):
         AnytimeConfig(**kwargs)  # type: ignore[arg-type]
+
+
+def test_epsilon_greedy_mines_every_length_until_saturated(
+    evaluator_graph: HeteroGraph, repeating_paths: list[list[PathStep]]
+) -> None:
+    config = AnytimeConfig(
+        total_seconds=30.0,
+        min_length=2,
+        max_length=4,
+        policy=LengthPolicy.EPSILON_GREEDY,
+    )
+
+    results, report = AnytimeLearner(
+        _stages(evaluator_graph, _FixedWalker(repeating_paths)), config
+    ).learn()
+
+    assert report.completed
+    assert sorted(r.length for r in report.lengths) == [2, 3, 4]
+    assert len(results) > 0
+    assert report.lengths[0].reward > 0.0
+
+
+class _SlowEvaluator:
+    """Takes a fixed time per evaluated rule and keeps none of them."""
+
+    def __init__(self, seconds_per_rule: float) -> None:
+        self.seconds_per_rule = seconds_per_rule
+        self.evaluated = 0
+
+    def evaluate_batch(self, rules: Sequence[Rule]) -> RuleSet:
+        time.sleep(self.seconds_per_rule * len(rules))
+        self.evaluated += len(rules)
+        return RuleSet.of(())
+
+
+def test_evaluation_stops_at_the_deadline_and_forgets_the_rest(
+    evaluator_graph: HeteroGraph,
+) -> None:
+    """A slow batch of rules must not run far past the budget."""
+    paths = [
+        [(0, "person", "born_in"), (city, "city", "near"), (1, "city", "")]
+        for city in range(3)
+    ] + [[(0, "person", "lives_in"), (city, "city", "")] for city in range(3)]
+    evaluator = _SlowEvaluator(seconds_per_rule=0.05)
+    stages = replace(
+        _stages(evaluator_graph, _FixedWalker(paths)),
+        evaluator=evaluator,  # type: ignore[arg-type]
+    )
+    config = AnytimeConfig(
+        total_seconds=0.01, min_length=2, max_length=2, evaluation_chunk=1
+    )
+    learner = AnytimeLearner(stages, config)
+
+    _, report = learner.learn()
+
+    assert evaluator.evaluated == 1
+    assert report.lengths[0].new_rules == 1
+    assert not report.lengths[0].saturated
+    assert len(learner.candidates) == 1

@@ -71,11 +71,22 @@ class TestPredict:
 
 
 class TestFitAnytime:
-    def test_rejects_acyclic_sampling(self, simple_hetero_data: HeteroData) -> None:
-        config = AnyBURLConfig(target_edge_type=LIVES_IN, acyclic_samples_per_end=2)
+    def test_learns_acyclic_rules_alongside_the_loop(
+        self, simple_hetero_data: HeteroData
+    ) -> None:
+        config = AnyBURLConfig(
+            target_edge_type=LIVES_IN,
+            acyclic_samples_per_end=10,
+            min_support=1,
+            min_confidence=0.0,
+            min_head_coverage=0.0,
+        )
 
-        with pytest.raises(ConfigurationError, match="acyclic"):
-            AnyBURL(config).fit_anytime(simple_hetero_data)
+        pipeline = AnyBURL(config).fit_anytime(
+            simple_hetero_data, AnytimeConfig(min_length=1, max_length=2)
+        )
+
+        assert any(rule.rule_type is RuleType.ACYCLIC for rule, _ in pipeline.results)
 
     def test_rules_are_every_candidate_like_fit(
         self, simple_hetero_data: HeteroData
