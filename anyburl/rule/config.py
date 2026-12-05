@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from ..core import PathKind
 from ..exceptions import ConfigurationError
 from .model import RuleType
 
@@ -78,6 +79,9 @@ class RuleConfig:
         Default minimum head coverage threshold in [0.0, 1.0].
     per_type : Mapping[RuleType, RuleThresholds]
         Floors that replace the defaults for the named rule types.
+    evaluation_paths : PathKind
+        Which body paths count when measuring a rule's support and
+        predictions: every path, or only distinct-entity paths.
 
     Raises
     ------
@@ -89,6 +93,7 @@ class RuleConfig:
     min_confidence: float = DEFAULT_MIN_CONFIDENCE
     min_head_coverage: float = DEFAULT_MIN_HEAD_COVERAGE
     per_type: Mapping[RuleType, RuleThresholds] = field(default_factory=dict)
+    evaluation_paths: PathKind = PathKind.ALL
 
     def __post_init__(self) -> None:
         """Validate configuration values."""

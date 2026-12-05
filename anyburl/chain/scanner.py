@@ -6,14 +6,21 @@ the stamp counter monotone across calls and returns plain Python results.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 import numpy as np
 
+from ..core import PathKind
 from ..exceptions import InvalidRuleError
 from ..graph import mirrored_edge_type, validate_chain
+from ._distinct_kernel import scan_distinct_rows
 from ._kernel import FRONTIER_SLOTS, scan_chain_rows
-from .tables import CsrTables, forward_csr_tables, reverse_csr_tables
+from .tables import (
+    CsrTables,
+    chain_level_types,
+    forward_csr_tables,
+    reverse_csr_tables,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -33,10 +40,13 @@ class ChainScanner:
     ----------
     graph : HeteroGraph
         The knowledge graph to ground against.
+    paths : PathKind
+        Which paths count: every path, or only distinct-entity paths.
     """
 
-    def __init__(self, graph: HeteroGraph) -> None:
+    def __init__(self, graph: HeteroGraph, *, paths: PathKind = PathKind.ALL) -> None:
         self._graph = graph
+        self._paths = paths
         self._tables = forward_csr_tables(graph)
         self._stamp_base = 0
 
@@ -140,16 +150,64 @@ class ChainScanner:
         rows: NDArray[np.int64],
         tables: CsrTables,
     ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-        """Run the kernel over one direction's tables."""
+        """Run the kernel for this scanner's paths over one direction's tables."""
         self._validate(signature, head_edge_type)
+        out = (
+            np.zeros(rows.shape[0], dtype=np.int64),
+            np.zeros(rows.shape[0], dtype=np.int64),
+        )
+        if rows.shape[0] == 0:
+            return out
+        rows = np.ascontiguousarray(rows, dtype=np.int64)
+        match self._paths:
+            case PathKind.ALL:
+                self._scan_all(signature, head_edge_type, rows, tables, out)
+            case PathKind.DISTINCT_ENTITIES:
+                self._scan_distinct(signature, head_edge_type, rows, tables, out)
+            case _ as unreachable:
+                assert_never(unreachable)
+        return out
+
+    def _scan_distinct(
+        self,
+        signature: Sequence[EdgeTypeTuple],
+        head_edge_type: EdgeTypeTuple,
+        rows: NDArray[np.int64],
+        tables: CsrTables,
+        out: tuple[NDArray[np.int64], NDArray[np.int64]],
+    ) -> None:
+        """Count distinct-entity paths' ends into ``out``, per source row."""
+        head_crow, head_col = self._head_arrays(head_edge_type, signature, tables)
+        width = self._graph.node_count(signature[-1][2])
+        predictions, support = out
+        scan_distinct_rows(
+            tables.crow_all,
+            tables.col_all,
+            tables.crow_offsets,
+            tables.col_offsets,
+            tables.edge_ids(signature),
+            chain_level_types(self._graph, signature),
+            head_crow,
+            head_col,
+            rows,
+            np.zeros(width, dtype=np.int64),
+            np.zeros(width, dtype=np.int64),
+            predictions,
+            support,
+        )
+
+    def _scan_all(
+        self,
+        signature: Sequence[EdgeTypeTuple],
+        head_edge_type: EdgeTypeTuple,
+        rows: NDArray[np.int64],
+        tables: CsrTables,
+        out: tuple[NDArray[np.int64], NDArray[np.int64]],
+    ) -> None:
+        """Count every path's distinct ends into ``out``, per source row."""
         edge_ids = tables.edge_ids(signature)
         head_crow, head_col = self._head_arrays(head_edge_type, signature, tables)
-
-        predictions = np.zeros(rows.shape[0], dtype=np.int64)
-        support = np.zeros(rows.shape[0], dtype=np.int64)
-        if rows.shape[0] == 0:
-            return predictions, support
-
+        predictions, support = out
         width = self._scratch_width(edge_ids, signature[0][0], tables)
         scan_chain_rows(
             tables.crow_all,
@@ -159,7 +217,7 @@ class ChainScanner:
             edge_ids,
             head_crow,
             head_col,
-            np.ascontiguousarray(rows, dtype=np.int64),
+            rows,
             self._stamp_base,
             np.zeros(width, dtype=np.int64),
             np.zeros(self._graph.node_count(head_edge_type[2]), dtype=np.int64),
@@ -168,7 +226,6 @@ class ChainScanner:
             support,
         )
         self._stamp_base += rows.shape[0] * (len(signature) + 1) + 1
-        return predictions, support
 
     def _scratch_width(
         self,

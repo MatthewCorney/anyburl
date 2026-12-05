@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from torch_geometric.data import HeteroData
 
-from anyburl import AnyBURL, AnyBURLConfig, AnytimeConfig
+from anyburl import AnyBURL, AnyBURLConfig, AnytimeConfig, PathKind
 from anyburl.exceptions import ConfigurationError, NotFittedError
 from anyburl.graph import HeteroGraph
 from anyburl.rule import RuleType
@@ -53,6 +53,11 @@ class TestFit:
         ]
         assert len(expected) < len(unbounded.rules)
         assert capped.rules == expected
+
+    def test_evaluation_paths_reach_the_rule_config(self) -> None:
+        config = AnyBURLConfig(evaluation_paths=PathKind.DISTINCT_ENTITIES)
+
+        assert config.rule_config().evaluation_paths is PathKind.DISTINCT_ENTITIES
 
     def test_rejects_nonpositive_max_ac1_length(self) -> None:
         with pytest.raises(ConfigurationError, match="max_ac1_length"):

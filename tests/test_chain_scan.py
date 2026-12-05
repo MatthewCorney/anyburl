@@ -6,7 +6,7 @@ import torch
 from torch_geometric.data import HeteroData
 
 from anyburl.chain import ChainScanner, PathCounter, build_csr_tables
-from anyburl.core import EdgeTypeTuple
+from anyburl.core import EdgeTypeTuple, PathKind
 from anyburl.exceptions import GraphSchemaError, InvalidRuleError
 from anyburl.graph import HeteroGraph
 from tests import adjacency
@@ -319,3 +319,107 @@ class TestPathCounter:
     def test_rejects_an_unknown_edge_type(self, simple_graph: HeteroGraph) -> None:
         with pytest.raises(GraphSchemaError):
             PathCounter(simple_graph).check((("person", "visited", "city"),))
+
+
+CITY_LINK = ("city", "near", "city")
+CITY_LINK_BACK = ("city", "near_inv", "city")
+OUT_AND_BACK = (CITY_LINK, CITY_LINK_BACK)
+
+
+def _edges(graph: HeteroGraph, edge_type: EdgeTypeTuple) -> dict[int, list[int]]:
+    """Return each source's neighbours along ``edge_type``."""
+    dense = adjacency.adjacency_matrix(graph, edge_type).to_dense()
+    return {
+        int(row): dense[row].nonzero().flatten().tolist()
+        for row in range(dense.size(0))
+    }
+
+
+def _distinct_path_ends(
+    graph: HeteroGraph, chain: tuple[EdgeTypeTuple, ...], source: int
+) -> dict[int, int]:
+    """Oracle: enumerate paths whose ``(id, node type)`` entities all differ."""
+    paths = [[(source, chain[0][0])]]
+    for edge_type in chain:
+        neighbours = _edges(graph, edge_type)
+        paths = [
+            [*path, (nxt, edge_type[2])]
+            for path in paths
+            for nxt in neighbours.get(path[-1][0], [])
+            if (nxt, edge_type[2]) not in path
+        ]
+    ends: dict[int, int] = {}
+    for path in paths:
+        ends[path[-1][0]] = ends.get(path[-1][0], 0) + 1
+    return ends
+
+
+@pytest.fixture
+def ring_graph() -> HeteroGraph:
+    """Cities 0 -> 1 -> 2 -> 0 and 0 -> 2, each also stored reversed."""
+    data = HeteroData()
+    data["city"].num_nodes = 3
+    forward = torch.tensor([[0, 1, 2, 0], [1, 2, 0, 2]])
+    data[CITY_LINK].edge_index = forward
+    data[CITY_LINK_BACK].edge_index = forward.flip(0)
+    return HeteroGraph(data)
+
+
+class TestDistinctEntityPaths:
+    @pytest.mark.parametrize(
+        "chain",
+        [
+            (KNOWS, KNOWS, LIVES_IN),
+            (NEAR, NEAR),
+            (LIVES_IN, NEAR, NEAR),
+            (KNOWS, KNOWS),
+        ],
+        ids=["knows-knows-lives_in", "near-near", "lives_in-near-near", "knows-knows"],
+    )
+    def test_counter_matches_path_enumeration(
+        self, simple_graph: HeteroGraph, chain: tuple[EdgeTypeTuple, ...]
+    ) -> None:
+        counter = PathCounter(simple_graph, paths=PathKind.DISTINCT_ENTITIES)
+
+        for source in range(simple_graph.node_count(chain[0][0])):
+            nodes, counts = counter.from_source(chain, source)
+            found = dict(zip(nodes.tolist(), counts.int().tolist(), strict=True))
+            assert found == _distinct_path_ends(simple_graph, chain, source)
+
+    def test_out_and_back_paths_are_dropped(self, ring_graph: HeteroGraph) -> None:
+        every = PathCounter(ring_graph)
+        distinct = PathCounter(ring_graph, paths=PathKind.DISTINCT_ENTITIES)
+
+        assert 0 in every.from_source(OUT_AND_BACK, 0)[0].tolist()
+        assert distinct.from_source(OUT_AND_BACK, 0)[0].tolist() == [1]
+        assert distinct.into_target(OUT_AND_BACK, 1)[0].tolist() == [0]
+
+    def test_equal_ids_of_different_node_types_do_not_clash(
+        self, evaluator_graph: HeteroGraph
+    ) -> None:
+        counter = PathCounter(evaluator_graph, paths=PathKind.DISTINCT_ENTITIES)
+
+        assert counter.from_source((LIVES_IN,), 0)[0].tolist() == [0]
+
+    def test_scanner_counts_distinct_ends_and_support(
+        self, ring_graph: HeteroGraph
+    ) -> None:
+        every = ChainScanner(ring_graph).scan_all_rows(OUT_AND_BACK, CITY_LINK)
+        distinct = ChainScanner(
+            ring_graph, paths=PathKind.DISTINCT_ENTITIES
+        ).scan_all_rows(OUT_AND_BACK, CITY_LINK)
+
+        assert every == (5, 1)
+        assert distinct == (2, 1)
+
+    def test_scanner_agrees_with_the_counter(self, simple_graph: HeteroGraph) -> None:
+        chain = (KNOWS, LIVES_IN)
+        counter = PathCounter(simple_graph, paths=PathKind.DISTINCT_ENTITIES)
+        rows = np.arange(simple_graph.node_count("person"), dtype=np.int64)
+
+        predictions, _ = ChainScanner(
+            simple_graph, paths=PathKind.DISTINCT_ENTITIES
+        ).scan_rows(chain, LIVES_IN, rows)
+
+        expected = [counter.from_source(chain, row)[0].numel() for row in rows]
+        assert predictions.tolist() == expected

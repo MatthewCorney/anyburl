@@ -24,6 +24,9 @@ In scope:
   constant head over an all-variable chain; the paper's AC1 and AC2 rules
   of length one are `RuleType.ACYCLIC`.
 - Bottom-up sampling with a Numba random walk engine.
+- Object identity: by default a rule grounds a query only through body
+  paths whose entities all differ (`PredictionConfig.grounding_paths`);
+  `AnyBURLConfig.evaluation_paths` applies the same to rule confidence.
 - Fixed aggregation of rule confidences (noisy-or, maximum, lexicographic)
   and a learned aggregator fitted on held-out triples.
 - Filtered MRR and Hits@K evaluation, per relation.
@@ -109,7 +112,7 @@ print(f"learned MRR={evaluator.evaluate(split.test_triples).mrr:.3f}")
 
 Everything in `anyburl.__all__` is the everyday API:
 
-- **Entry:** `AnyBURL`, `AnyBURLConfig`, `HeteroGraph`, `Triple`, `EdgeTypeTuple`, `QueryDirection`, `EntityScorer`
+- **Entry:** `AnyBURL`, `AnyBURLConfig`, `HeteroGraph`, `Triple`, `EdgeTypeTuple`, `QueryDirection`, `EntityScorer`, `PathKind`
 - **Rules:** `Rule`, `RuleType`, `RuleMetrics`, `RuleSet`, `RuleThresholds`
 - **Config enums:** `SamplingStrategy`, `WalkStrategy`, `EdgeWeighting`
 - **Prediction:** `PredictionConfig`, `ConfidenceAggregation`, `GroundingWeighting`, `Prediction`, `RuleFiring`, `RulePredictor`, `MultiRelationPredictor`

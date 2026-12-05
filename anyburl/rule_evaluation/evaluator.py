@@ -51,7 +51,7 @@ class RuleEvaluator:
         self._config = config
         self._edge_type_set: frozenset[EdgeTypeTuple] = frozenset(graph.edge_types)
         self._coverage_warning = HeadCoverageWarning(config)
-        self._scanner = ChainScanner(graph)
+        self._scanner = ChainScanner(graph, paths=config.evaluation_paths)
         self._acyclic_index = graph.cached(AcyclicIndex)
 
     def evaluate(self, rule: Rule) -> RuleMetrics:

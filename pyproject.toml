@@ -71,6 +71,7 @@ ignore = [
     "C901",
 ]
 "anyburl/walk/_numba_kernel.py" = ["PLR0913", "PLR0917", "PLR0912", "PLR0915", "C901"]
+"anyburl/chain/_distinct_kernel.py" = ["PLR0913", "PLR0917"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["anyburl"]
@@ -111,6 +112,10 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "anyburl.chain._kernel"
+disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+module = "anyburl.chain._distinct_kernel"
 disallow_untyped_decorators = false
 
 [[tool.mypy.overrides]]

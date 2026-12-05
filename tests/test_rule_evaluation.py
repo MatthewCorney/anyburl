@@ -3,7 +3,10 @@
 import logging
 
 import pytest
+import torch
+from torch_geometric.data import HeteroData
 
+from anyburl.core import PathKind
 from anyburl.exceptions import GraphSchemaError
 from anyburl.graph import HeteroGraph
 from anyburl.rule import (
@@ -197,3 +200,46 @@ def test_does_not_warn_without_a_head_coverage_floor(
         evaluator.evaluate_batch([cyclic_rule])
 
     assert WARNING_TEXT not in caplog.text
+
+
+def _city_rule() -> Rule:
+    """``near(X, Y) :- near(X, Z0), near_inv(Z0, Y)``, which can walk out and back."""
+
+    def city(name: str) -> Term:
+        return Term.variable(name, node_type="city")
+
+    return Rule(
+        head=Atom(relation="near", subject=city("X"), object_=city("Y")),
+        body=(
+            Atom(relation="near", subject=city("X"), object_=city("Z0")),
+            Atom(relation="near_inv", subject=city("Z0"), object_=city("Y")),
+        ),
+        rule_type=RuleType.CYCLIC,
+    )
+
+
+@pytest.fixture
+def city_ring() -> HeteroGraph:
+    """Cities 0 -> 1 -> 2 -> 0 and 0 -> 2, each also stored reversed."""
+    data = HeteroData()
+    data["city"].num_nodes = 3
+    forward = torch.tensor([[0, 1, 2, 0], [1, 2, 0, 2]])
+    data["city", "near", "city"].edge_index = forward
+    data["city", "near_inv", "city"].edge_index = forward.flip(0)
+    return HeteroGraph(data)
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [(PathKind.ALL, (1, 5)), (PathKind.DISTINCT_ENTITIES, (1, 2))],
+)
+def test_evaluation_paths_set_support_and_predictions(
+    city_ring: HeteroGraph, paths: PathKind, expected: tuple[int, int]
+) -> None:
+    config = RuleConfig(
+        min_support=1, min_confidence=0.0, min_head_coverage=0.0, evaluation_paths=paths
+    )
+
+    metrics = RuleEvaluator(city_ring, config).evaluate(_city_rule())
+
+    assert (metrics.support, metrics.num_predictions) == expected

@@ -11,6 +11,7 @@ __all__ = [
     "BodyChain",
     "EdgeTypeTuple",
     "EntityScorer",
+    "PathKind",
     "QueryDirection",
     "Triple",
 ]
@@ -68,6 +69,22 @@ class QueryDirection(StrEnum):
 
     TAIL = "tail"
     HEAD = "head"
+
+
+class PathKind(StrEnum):
+    """Which paths along a rule body count as groundings.
+
+    Attributes
+    ----------
+    ALL : str
+        Every path, including ones that revisit an entity.
+    DISTINCT_ENTITIES : str
+        Only paths whose entities all differ, so the end is never the start
+        (object identity: distinct variables bind distinct entities).
+    """
+
+    ALL = "all"
+    DISTINCT_ENTITIES = "distinct_entities"
 
 
 class EntityScorer(Protocol):
