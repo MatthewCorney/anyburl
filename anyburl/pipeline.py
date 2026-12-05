@@ -1,13 +1,19 @@
 """End-to-end AnyBURL pipeline: sample, walk, generalize, evaluate."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Self
+from typing import Self, assert_never
 
 from torch_geometric.data import HeteroData
 
 from ._logging import get_logger, progress
-from .acyclic import AcyclicStep, AcyclicStepSampler, generalize_acyclic
+from .acyclic import (
+    AcyclicStep,
+    AcyclicStepSampler,
+    AcyclicTriples,
+    every_triple,
+    generalize_acyclic,
+)
 from .aggregation import AggregatedScorer, AggregationSetup, fit_aggregated_scorer
 from .anytime import (
     AnytimeConfig,
@@ -107,6 +113,9 @@ class AnyBURLConfig:
     acyclic_samples_per_end : int
         One-step walks drawn from each endpoint of every sampled triple and
         generalized into acyclic rules. Zero learns no acyclic rules.
+    acyclic_triples : AcyclicTriples
+        Whether the one-step walks start from the walk-sampled triples or
+        from every triple of the target edge type(s).
     seed : int
         Random seed for reproducibility.
 
@@ -138,6 +147,7 @@ class AnyBURLConfig:
 
     max_ac1_length: int | None = DEFAULT_MAX_AC1_LENGTH
     acyclic_samples_per_end: int = NO_ACYCLIC_SAMPLES
+    acyclic_triples: AcyclicTriples = AcyclicTriples.WALK_SAMPLE
 
     seed: int = DEFAULT_RANDOM_SEED
 
@@ -484,15 +494,27 @@ class AnyBURL:
         )
 
     def _sample_acyclic(self, graph: HeteroGraph) -> None:
-        """Draw one-step walks from both endpoints of each sampled triple."""
+        """Draw one-step walks from both endpoints of each acyclic triple."""
         samples = self.config.acyclic_samples_per_end
         if samples == NO_ACYCLIC_SAMPLES:
             return
         sampler = AcyclicStepSampler(graph, self.config.seed)
         self.acyclic_steps = [
-            step for triple in self.triples for step in sampler.sample(triple, samples)
+            step
+            for triple in self._acyclic_triples(graph)
+            for step in sampler.sample(triple, samples)
         ]
         logger.info("Total acyclic steps: %d", len(self.acyclic_steps))
+
+    def _acyclic_triples(self, graph: HeteroGraph) -> Iterable[Triple]:
+        """Return the triples acyclic one-step walks start from."""
+        match self.config.acyclic_triples:
+            case AcyclicTriples.WALK_SAMPLE:
+                return self.triples
+            case AcyclicTriples.EVERY_TRIPLE:
+                return every_triple(graph, self.config.target_edge_type)
+            case _ as unreachable:
+                assert_never(unreachable)
 
     def _generalize(self) -> None:
         """Generalize walk paths into deduplicated Horn rules."""

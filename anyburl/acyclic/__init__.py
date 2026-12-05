@@ -10,7 +10,7 @@ sampled as one-step walks (:mod:`.sampling`), generalized from those steps
 
 from .evaluation import AcyclicIndex, evaluate_acyclic
 from .generalization import AcyclicStep, WalkAnchor, generalize_acyclic
-from .sampling import AcyclicStepSampler
+from .sampling import AcyclicStepSampler, AcyclicTriples, every_triple
 from .scoring import AcyclicScorer
 
 __all__ = [
@@ -18,7 +18,9 @@ __all__ = [
     "AcyclicScorer",
     "AcyclicStep",
     "AcyclicStepSampler",
+    "AcyclicTriples",
     "WalkAnchor",
     "evaluate_acyclic",
+    "every_triple",
     "generalize_acyclic",
 ]

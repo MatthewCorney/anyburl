@@ -7,7 +7,9 @@ from torch_geometric.data import HeteroData
 from anyburl.acyclic import (
     AcyclicStep,
     AcyclicStepSampler,
+    AcyclicTriples,
     WalkAnchor,
+    every_triple,
     generalize_acyclic,
 )
 from anyburl.core import Triple
@@ -193,6 +195,45 @@ class TestPipelineAcyclic:
         pipeline = AnyBURL(config).fit(acyclic_hetero_data)
 
         assert all(rule.rule_type is not RuleType.ACYCLIC for rule in pipeline.rules)
+
+    def test_every_triple_steps_leave_every_triple(
+        self, acyclic_hetero_data: HeteroData
+    ) -> None:
+        config = AnyBURLConfig(
+            sample_size=1,
+            target_edge_type=LIVES_IN,
+            acyclic_samples_per_end=1,
+            acyclic_triples=AcyclicTriples.EVERY_TRIPLE,
+        )
+
+        pipeline = AnyBURL(config).fit(acyclic_hetero_data)
+
+        assert {
+            step.constant_id
+            for step in pipeline.acyclic_steps
+            if step.anchor is WalkAnchor.HEAD
+        } == {1, 2}
+
+    def test_every_triple_yields_the_target_edges(
+        self, acyclic_hetero_data: HeteroData
+    ) -> None:
+        graph = HeteroGraph(acyclic_hetero_data)
+
+        triples = list(every_triple(graph, LIVES_IN))
+
+        assert [(t.head_id, t.tail_id) for t in triples] == [
+            (0, 1),
+            (1, 1),
+            (2, 1),
+            (3, 2),
+        ]
+
+    def test_every_triple_without_target_covers_all_edge_types(
+        self, acyclic_hetero_data: HeteroData
+    ) -> None:
+        graph = HeteroGraph(acyclic_hetero_data)
+
+        assert sum(1 for _ in every_triple(graph, None)) == 10
 
     def test_negative_samples_raise(self) -> None:
         with pytest.raises(ConfigurationError, match="acyclic_samples_per_end"):
