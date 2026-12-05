@@ -1,5 +1,8 @@
 """One-step walks from either end of a triple, for acyclic rules."""
 
+from collections.abc import Iterator
+from enum import StrEnum
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -7,7 +10,47 @@ from ..core import EdgeTypeTuple, Triple
 from ..graph import HeteroGraph, mirrored_edge_type
 from .generalization import AcyclicStep, WalkAnchor
 
-__all__ = ["AcyclicStepSampler"]
+__all__ = ["AcyclicStepSampler", "AcyclicTriples", "every_triple"]
+
+
+class AcyclicTriples(StrEnum):
+    """Which triples acyclic one-step walks start from.
+
+    Attributes
+    ----------
+    WALK_SAMPLE : str
+        The triples sampled for random walks.
+    EVERY_TRIPLE : str
+        Every triple of the eligible edge types, so constant-headed rules
+        are found for every entity rather than only for those sampled.
+    """
+
+    WALK_SAMPLE = "walk_sample"
+    EVERY_TRIPLE = "every_triple"
+
+
+def every_triple(
+    graph: HeteroGraph, target_edge_type: EdgeTypeTuple | None
+) -> Iterator[Triple]:
+    """Yield every triple of ``target_edge_type``, or of every edge type.
+
+    Parameters
+    ----------
+    graph : HeteroGraph
+        The graph whose triples to yield.
+    target_edge_type : EdgeTypeTuple | None
+        The edge type to enumerate; ``None`` enumerates all edge types.
+
+    Yields
+    ------
+    Triple
+        Each triple, edge type by edge type, in edge-index order.
+    """
+    edge_types = graph.edge_types if target_edge_type is None else [target_edge_type]
+    for head_type, relation, tail_type in edge_types:
+        heads, tails = graph.edge_index((head_type, relation, tail_type)).tolist()
+        for head_id, tail_id in zip(heads, tails, strict=True):
+            yield Triple(head_id, tail_id, head_type, tail_type, relation)
 
 
 class AcyclicStepSampler:

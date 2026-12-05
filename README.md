@@ -20,7 +20,9 @@ In scope:
 - Cyclic chain rules of any body length and AC1 chain rules up to
   `AnyBURLConfig.max_ac1_length` atoms (default 1), plus length-one acyclic
   rules (`r(X, c) :- b(X, d)` and `r(X, c) :- b(X, A)`; opt-in through
-  `AnyBURLConfig.acyclic_samples_per_end`). Here `RuleType.AC1` is a
+  `AnyBURLConfig.acyclic_samples_per_end`; `acyclic_triples` chooses
+  whether they start from the walk-sampled triples or from every triple).
+  Here `RuleType.AC1` is a
   constant head over an all-variable chain; the paper's AC1 and AC2 rules
   of length one are `RuleType.ACYCLIC`.
 - Bottom-up sampling with a Numba random walk engine.
@@ -114,7 +116,7 @@ Everything in `anyburl.__all__` is the everyday API:
 
 - **Entry:** `AnyBURL`, `AnyBURLConfig`, `HeteroGraph`, `Triple`, `EdgeTypeTuple`, `QueryDirection`, `EntityScorer`, `PathKind`
 - **Rules:** `Rule`, `RuleType`, `RuleMetrics`, `RuleSet`, `RuleThresholds`
-- **Config enums:** `SamplingStrategy`, `WalkStrategy`, `EdgeWeighting`
+- **Config enums:** `SamplingStrategy`, `WalkStrategy`, `EdgeWeighting`, `AcyclicTriples`
 - **Prediction:** `PredictionConfig`, `ConfidenceAggregation`, `GroundingWeighting`, `Prediction`, `RuleFiring`, `RulePredictor`, `MultiRelationPredictor`
 - **Evaluation:** `EvaluationConfig`, `TieHandling`, `LinkPredictionMetrics`, `LinkPredictionEvaluator`, `summarize_ranks`
 - **Splits:** `SplitConfig`, `TripleSplit`, `InverseEdgeHandling`, `split_target_edges`, `ValidationSplit`, `split_with_validation`
