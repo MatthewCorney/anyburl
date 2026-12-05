@@ -33,7 +33,9 @@ In scope:
   and a learned aggregator fitted on held-out triples.
 - Filtered MRR and Hits@K evaluation, per relation.
 - Breaking ranks down by target degree.
-- Budgeted anytime mining, length by length.
+- Budgeted anytime mining, length by length, or reinforced: an
+  epsilon-greedy bandit spends the budget on the rule lengths whose rules
+  earn the most support x confidence per second (`LengthPolicy`).
 
 Out of scope:
 
@@ -120,7 +122,7 @@ Everything in `anyburl.__all__` is the everyday API:
 - **Prediction:** `PredictionConfig`, `ConfidenceAggregation`, `GroundingWeighting`, `Prediction`, `RuleFiring`, `RulePredictor`, `MultiRelationPredictor`
 - **Evaluation:** `EvaluationConfig`, `TieHandling`, `LinkPredictionMetrics`, `LinkPredictionEvaluator`, `summarize_ranks`
 - **Splits:** `SplitConfig`, `TripleSplit`, `InverseEdgeHandling`, `split_target_edges`, `ValidationSplit`, `split_with_validation`
-- **Anytime:** `AnytimeConfig`, `AnytimeReport`
+- **Anytime:** `AnytimeConfig`, `AnytimeReport`, `LengthPolicy`
 - **Learned aggregator:** `AggregatedScorer`, `AggregatorConfig`, `AggregationSetup`, `FeaturizerKind`
 - **Errors:** `AnyBURLError`, `ConfigurationError`, `GraphSchemaError`, `InvalidRuleError`, `NotFittedError`
 
@@ -152,6 +154,7 @@ internal.
 | `prediction/` | Applying rules: `RuleEvidence`, the fixed-aggregation `RulePredictor`, `MultiRelationPredictor`, and `LinkedPairBlocker` for benchmarks that never hold out already-linked pairs |
 | `aggregation/` | The learned aggregator: featurizers, models, training sets and `AggregatedScorer` |
 | `anytime` | Budgeted, length-by-length mining loop |
+| `reinforced` | Rule-length schedulers for the anytime loop (reinforced sampling) |
 | `evaluation` | Filtered link prediction metrics (MRR, Hits@K) and per-query ranks |
 | `baselines` | Reference scorers for calibrating link prediction results |
 | `split` | Train/validation/test splitting of a target relation |

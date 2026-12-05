@@ -283,28 +283,41 @@ class AnyBURL:
         AnyBURL
             ``self``, for method chaining.
 
-        Raises
-        ------
-        ConfigurationError
-            If ``acyclic_samples_per_end`` is set; the anytime loop does not
-            mine acyclic rules.
+        Notes
+        -----
+        Acyclic rules, when ``acyclic_samples_per_end`` is set, are learned
+        once before the loop starts, and their time is not taken from the
+        budget.
         """
         cfg = self.config
-        if cfg.acyclic_samples_per_end != NO_ACYCLIC_SAMPLES:
-            raise ConfigurationError(
-                "fit_anytime does not mine acyclic rules; "
-                "set acyclic_samples_per_end=0 or use fit"
-            )
         if anytime_config is None:
             anytime_config = AnytimeConfig(
                 min_length=cfg.min_walk_length, max_length=cfg.max_walk_length
             )
 
         self.graph = _as_graph(data)
+        acyclic = self._learn_acyclic(self.graph)
         learner = AnytimeLearner(self._mining_stages(self.graph), anytime_config)
-        self.results, self.report = learner.learn()
+        chained, self.report = learner.learn()
+        self.results = RuleSet.of((*acyclic.pairs, *chained.pairs))
         self.rules = list(learner.candidates)
         return self
+
+    def _learn_acyclic(self, graph: HeteroGraph) -> RuleSet:
+        """Sample, generalize and evaluate acyclic rules on their own."""
+        if self.config.acyclic_samples_per_end == NO_ACYCLIC_SAMPLES:
+            return RuleSet.of(())
+        self.triples = build_triple_sampler(
+            graph, self.config.sampler_config()
+        ).sample()
+        self._sample_acyclic(graph)
+        rules = {
+            rule: None
+            for step in self.acyclic_steps
+            for rule in generalize_acyclic(step)
+        }
+        evaluator = RuleEvaluator(graph, self.config.rule_config())
+        return evaluator.evaluate_batch(list(rules))
 
     def predict(
         self,

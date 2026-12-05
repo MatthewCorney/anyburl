@@ -54,6 +54,7 @@ from .prediction import (
     RuleFiring,
     RulePredictor,
 )
+from .reinforced import LengthPolicy
 from .rule import Rule, RuleMetrics, RuleThresholds, RuleType
 from .rule_evaluation import RuleSet
 from .sampler import SamplingStrategy
@@ -89,6 +90,7 @@ __all__ = [
     "HeteroGraph",
     "InvalidRuleError",
     "InverseEdgeHandling",
+    "LengthPolicy",
     "LinkPredictionEvaluator",
     "LinkPredictionMetrics",
     "MultiRelationPredictor",
