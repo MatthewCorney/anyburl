@@ -99,7 +99,7 @@ class RuleEvidence:
         self._num_tails = graph.node_count(tail_type)
         tail_sides, head_sides = build_chain_sides(
             results,
-            build_groundings(graph, results),
+            build_groundings(graph, results, config.grounding_paths),
             config,
         )
         self._tail_batch = ChainSideBatch.build(tail_sides, self._num_tails)

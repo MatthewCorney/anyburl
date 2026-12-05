@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from torch import Tensor
 
 from .._logging import get_logger
-from ..chain import PathCounter
-from ..core import BodyChain
+from ..chain import PathCounter, path_counter_for
+from ..core import BodyChain, PathKind
 from ..graph import HeteroGraph
 from ..rule import Rule, RuleType
 from ..rule_evaluation import RuleSet
@@ -48,6 +48,7 @@ def body_chain_key(rule: Rule) -> BodyChain:
 def build_groundings(
     graph: HeteroGraph,
     results: RuleSet,
+    paths: PathKind = PathKind.DISTINCT_ENTITIES,
 ) -> dict[BodyChain, ChainGrounding]:
     """Build one grounding per distinct body chain, skipping acyclic rules.
 
@@ -57,6 +58,8 @@ def build_groundings(
         The knowledge graph.
     results : RuleSet
         Rules with their metrics.
+    paths : PathKind
+        Which body paths ground a rule.
 
     Returns
     -------
@@ -68,7 +71,7 @@ def build_groundings(
     GraphSchemaError
         If a chain uses an edge type missing from, or empty in, ``graph``.
     """
-    counter = graph.cached(PathCounter)
+    counter = path_counter_for(graph, paths)
     groundings = {
         key: ChainGrounding(chain=key, counter=counter)
         for key in dict.fromkeys(

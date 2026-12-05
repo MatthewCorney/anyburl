@@ -27,7 +27,7 @@ from .aggregation import (
     FeaturizerKind,
 )
 from .anytime import AnytimeConfig, AnytimeReport
-from .core import EdgeTypeTuple, EntityScorer, QueryDirection, Triple
+from .core import EdgeTypeTuple, EntityScorer, PathKind, QueryDirection, Triple
 from .evaluation import (
     EvaluationConfig,
     LinkPredictionEvaluator,
@@ -91,6 +91,7 @@ __all__ = [
     "LinkPredictionMetrics",
     "MultiRelationPredictor",
     "NotFittedError",
+    "PathKind",
     "Prediction",
     "PredictionConfig",
     "QueryDirection",

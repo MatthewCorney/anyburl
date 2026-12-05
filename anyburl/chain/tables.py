@@ -30,6 +30,7 @@ __all__ = [
     "CsrDirection",
     "CsrTables",
     "build_csr_tables",
+    "chain_level_types",
     "forward_csr_tables",
     "reverse_csr_tables",
 ]
@@ -221,3 +222,25 @@ def _concat(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
         return np.zeros(0, dtype=np.int64)
     concatenated: NDArray[np.int64] = np.concatenate(blocks)
     return concatenated
+
+
+def chain_level_types(
+    graph: HeteroGraph, signature: Sequence[EdgeTypeTuple]
+) -> NDArray[np.int64]:
+    """Return the node-type code of a chain's source and of each level.
+
+    Parameters
+    ----------
+    graph : HeteroGraph
+        The graph whose node types are coded by position.
+    signature : Sequence[EdgeTypeTuple]
+        Body edge types in chain order.
+
+    Returns
+    -------
+    NDArray[np.int64]
+        ``len(signature) + 1`` codes, the source's first.
+    """
+    codes = {node_type: code for code, node_type in enumerate(graph.node_types)}
+    names = [signature[0][0], *(edge_type[2] for edge_type in signature)]
+    return np.array([codes[name] for name in names], dtype=np.int64)

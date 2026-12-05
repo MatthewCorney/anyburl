@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from torch import Tensor
 
-from ..core import BodyChain
+from ..core import BodyChain, PathKind
 from ..exceptions import ConfigurationError
 from ..rule import Rule, RuleMetrics, RuleType
 from ..rule.quality import NO_UNSEEN_NEGATIVES, corrected_confidence
@@ -55,6 +55,9 @@ class PredictionConfig:
     length_penalty : float
         Factor in ``(0, 1]`` a rule's confidence is multiplied by for each
         body atom beyond the first. One leaves confidences unchanged.
+    grounding_paths : PathKind
+        Which body paths ground a rule on a query: only distinct-entity
+        paths (object identity) by default, or every path.
 
     Raises
     ------
@@ -67,6 +70,7 @@ class PredictionConfig:
     aggregation: ConfidenceAggregation = ConfidenceAggregation.NOISY_OR
     unseen_negatives: int = NO_UNSEEN_NEGATIVES
     length_penalty: float = NO_LENGTH_PENALTY
+    grounding_paths: PathKind = PathKind.DISTINCT_ENTITIES
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
