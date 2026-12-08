@@ -1,5 +1,6 @@
 """Tests for LinkPredictionEvaluator."""
 
+import numpy as np
 import pytest
 import torch
 
@@ -217,9 +218,54 @@ def test_rank_with_ties_policies(tie_handling: TieHandling, expected: float) -> 
 def test_rank_with_ties_untied_target_is_unaffected_by_policy() -> None:
     scores = torch.tensor([0.9, 0.5, 0.1])
 
-    ranks = {rank_with_ties(scores, 0, policy) for policy in TieHandling}
+    rng = np.random.default_rng(0)
+
+    ranks = {rank_with_ties(scores, 0, policy, rng=rng) for policy in TieHandling}
 
     assert ranks == {1.0}
+
+
+class TestRandomTieHandling:
+    SCORES = torch.tensor([0.5, 0.5, 0.5, 0.9])
+
+    def test_draws_every_position_of_the_tie_group(self) -> None:
+        rng = np.random.default_rng(0)
+
+        ranks = [
+            rank_with_ties(self.SCORES, 0, TieHandling.RANDOM, rng=rng)
+            for _ in range(300)
+        ]
+
+        assert set(ranks) == {2.0, 3.0, 4.0}
+        assert np.mean(ranks) == pytest.approx(3.0, abs=0.15)
+
+    def test_needs_an_rng(self) -> None:
+        with pytest.raises(ConfigurationError, match="needs an rng"):
+            rank_with_ties(self.SCORES, 0, TieHandling.RANDOM)
+
+    def test_evaluator_ranks_are_reproducible(
+        self, perfect_eval_graph: HeteroGraph, cyclic_rule: Rule
+    ) -> None:
+        """Each query seeds its own draw, so repeated runs agree."""
+        predictor = RulePredictor(
+            perfect_eval_graph, RuleSet.of([(cyclic_rule, metrics_with(0.9))])
+        )
+        config = EvaluationConfig(tie_handling=TieHandling.RANDOM)
+        evaluator = LinkPredictionEvaluator(predictor, perfect_eval_graph, config)
+        triples = [
+            Triple(
+                head_id=0,
+                tail_id=c,
+                head_type="person",
+                tail_type="city",
+                relation="lives_in",
+            )
+            for c in range(3)
+        ]
+
+        first = evaluator.rank_queries(triples)
+
+        assert evaluator.rank_queries(triples) == first
 
 
 def test_evaluation_config_defaults_to_average_tie_handling() -> None:
