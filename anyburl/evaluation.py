@@ -6,10 +6,17 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import assert_never
 
+import numpy as np
 import torch
 
 from ._logging import get_logger
-from .core import EdgeTypeTuple, EntityScorer, QueryDirection, Triple
+from .core import (
+    DEFAULT_RANDOM_SEED,
+    EdgeTypeTuple,
+    EntityScorer,
+    QueryDirection,
+    Triple,
+)
 from .exceptions import ConfigurationError
 from .graph import HeteroGraph
 
@@ -61,17 +68,26 @@ class TieHandling(StrEnum):
         choice in the link prediction literature, and the default.
     PESSIMISTIC : str
         Place the target at the bottom of its tie group.
+    RANDOM : str
+        Place the target at a uniformly random position in its tie group,
+        drawn reproducibly per query. Its expected MRR is that of ranking
+        tied candidates in a random order, which is higher than AVERAGE's
+        because ``E[1 / rank] > 1 / E[rank]``. Use it to compare with
+        systems that break ties by an arbitrary order, such as AnyBURL.
     """
 
     OPTIMISTIC = "optimistic"
     AVERAGE = "average"
     PESSIMISTIC = "pessimistic"
+    RANDOM = "random"
 
 
 def rank_with_ties(
     scores: torch.Tensor,
     target_index: int,
     tie_handling: TieHandling = TieHandling.AVERAGE,
+    *,
+    rng: np.random.Generator | None = None,
 ) -> float:
     """Return the 1-based rank of ``target_index`` under a tie policy.
 
@@ -83,11 +99,18 @@ def rank_with_ties(
         Index of the entity being ranked.
     tie_handling : TieHandling
         Policy for candidates scoring exactly equal to the target.
+    rng : np.random.Generator | None
+        Source of the draw under :attr:`TieHandling.RANDOM`.
 
     Returns
     -------
     float
         The rank, fractional under :attr:`TieHandling.AVERAGE`.
+
+    Raises
+    ------
+    ConfigurationError
+        If ``tie_handling`` is ``RANDOM`` and no ``rng`` is given.
     """
     target_score = float(scores[target_index].item())
     num_better = int((scores > target_score).sum().item())
@@ -100,6 +123,10 @@ def rank_with_ties(
             return num_better + 1 + num_tied * TIE_MIDPOINT_FRACTION
         case TieHandling.PESSIMISTIC:
             return float(num_better + num_tied + 1)
+        case TieHandling.RANDOM:
+            if rng is None:
+                raise ConfigurationError("RANDOM tie handling needs an rng")
+            return float(num_better + 1 + int(rng.integers(num_tied + 1)))
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -136,11 +163,14 @@ class EvaluationConfig:
         (the standard "filtered" setting).
     tie_handling : TieHandling
         How to rank a target tied with other candidates.
+    seed : int
+        Seed of the per-query draws under :attr:`TieHandling.RANDOM`.
     """
 
     k_values: tuple[int, ...] = DEFAULT_K_VALUES
     filter_known: bool = True
     tie_handling: TieHandling = TieHandling.AVERAGE
+    seed: int = DEFAULT_RANDOM_SEED
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,7 +295,22 @@ class _Query:
         """Rank the target among ``scores``, filtering known answers if configured."""
         if config.filter_known:
             scores = _filter_known(scores, self.target_id, self.known)
-        return rank_with_ties(scores, self.target_id, config.tie_handling)
+        return rank_with_ties(
+            scores, self.target_id, config.tie_handling, rng=self._tie_rng(config)
+        )
+
+    def _tie_rng(self, config: EvaluationConfig) -> np.random.Generator | None:
+        """Return this query's own generator under RANDOM, else ``None``.
+
+        Seeding from the query itself keeps each draw independent of the
+        order queries are visited and identical across scorers.
+        """
+        if config.tie_handling is not TieHandling.RANDOM:
+            return None
+        direction = list(QueryDirection).index(self.direction)
+        return np.random.default_rng(
+            (config.seed, direction, self.entity_id, self.target_id)
+        )
 
 
 def rank_queries_with_each(

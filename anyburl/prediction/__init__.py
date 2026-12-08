@@ -2,6 +2,7 @@
 
 from .blocking import BLOCKED_SCORE, LinkedPairBlocker, linked_pair_share
 from .evidence import RuleEvidence
+from .fallback import PopularityFallback
 from .multi import MultiRelationPredictor
 from .predictor import RulePredictor
 from .records import (
@@ -22,6 +23,7 @@ __all__ = [
     "GroundingWeighting",
     "LinkedPairBlocker",
     "MultiRelationPredictor",
+    "PopularityFallback",
     "Prediction",
     "PredictionConfig",
     "RuleEvidence",

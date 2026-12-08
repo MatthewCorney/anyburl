@@ -31,7 +31,12 @@ In scope:
   `AnyBURLConfig.evaluation_paths` applies the same to rule confidence.
 - Fixed aggregation of rule confidences (noisy-or, maximum, lexicographic)
   and a learned aggregator fitted on held-out triples.
-- Filtered MRR and Hits@K evaluation, per relation.
+- `PopularityFallback` ranks candidates no rule reaches by how often they
+  fill the queried role, as AnyBURL's zero rules do, without reordering
+  reached candidates.
+- Filtered MRR and Hits@K evaluation, per relation. Tied answers take the
+  middle of their group by default; `TieHandling.RANDOM` draws a random
+  position per query, the convention of AnyBURL's evaluation.
 - Breaking ranks down by target degree.
 - Budgeted anytime mining, length by length, or reinforced: an
   epsilon-greedy bandit spends the budget on the rule lengths whose rules
@@ -151,7 +156,7 @@ internal.
 | `rule_evaluation/` | `RuleEvaluator`, which scores candidate rules, and the learned `RuleSet` |
 | `acyclic/` | Length-one acyclic rules end to end: sampling, generalization, evaluation and scoring |
 | `chain/` | Internal engine counting body-chain groundings for evaluation and prediction |
-| `prediction/` | Applying rules: `RuleEvidence`, the fixed-aggregation `RulePredictor`, `MultiRelationPredictor`, and `LinkedPairBlocker` for benchmarks that never hold out already-linked pairs |
+| `prediction/` | Applying rules: `RuleEvidence`, the fixed-aggregation `RulePredictor`, `MultiRelationPredictor`, `PopularityFallback` for unreached candidates, and `LinkedPairBlocker` for benchmarks that never hold out already-linked pairs |
 | `aggregation/` | The learned aggregator: featurizers, models, training sets and `AggregatedScorer` |
 | `anytime` | Budgeted, length-by-length mining loop |
 | `reinforced` | Rule-length schedulers for the anytime loop (reinforced sampling) |
