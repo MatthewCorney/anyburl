@@ -5,8 +5,9 @@ from ..core import EdgeTypeTuple, EntityScorer
 from ..exceptions import ConfigurationError
 from ..graph import HeteroGraph
 from ..rule_evaluation import RuleSet
+from .fallback import PopularityFallback
 from .predictor import RulePredictor
-from .records import Prediction, PredictionConfig
+from .records import Prediction, PredictionConfig, UnreachedRanking
 
 __all__ = ["MultiRelationPredictor"]
 
@@ -14,8 +15,10 @@ __all__ = ["MultiRelationPredictor"]
 class MultiRelationPredictor:
     """Scores queries of any relation with the rules learned for it.
 
-    One :class:`RulePredictor` is built per relation, on first use. A
-    relation with no rules scores every candidate zero.
+    One :class:`RulePredictor` is built per relation, on first use.
+    :meth:`scorer_for` ranks candidates no rule reaches as
+    ``config.unreached`` says, including every candidate of a relation
+    with no rules.
 
     Parameters
     ----------
@@ -38,6 +41,9 @@ class MultiRelationPredictor:
         self._graph = graph
         self._rule_set = rule_set
         self._config = config
+        self._unreached = (
+            config.unreached if config is not None else PredictionConfig().unreached
+        )
         self._predictors: dict[EdgeTypeTuple, RulePredictor] = {}
 
     @property
@@ -73,7 +79,7 @@ class MultiRelationPredictor:
         return predictor
 
     def scorer_for(self, edge_type: EdgeTypeTuple) -> EntityScorer:
-        """Return a scorer for one relation, zero everywhere if it has no rules.
+        """Return a scorer for one relation, for ranking candidates.
 
         Parameters
         ----------
@@ -83,11 +89,24 @@ class MultiRelationPredictor:
         Returns
         -------
         EntityScorer
-            The relation's predictor, or a :class:`ZeroScorer`.
+            The relation's predictor, or a :class:`ZeroScorer` if it has no
+            rules, wrapped in a :class:`PopularityFallback` when
+            ``config.unreached`` is ``POPULARITY``.
         """
-        if edge_type in self.edge_types:
-            return self.predictor_for(edge_type)
-        return ZeroScorer(self._graph, edge_type)
+        scorer: EntityScorer = (
+            self.predictor_for(edge_type)
+            if edge_type in self.edge_types
+            else ZeroScorer(self._graph, edge_type)
+        )
+        match self._unreached:
+            case UnreachedRanking.POPULARITY:
+                return PopularityFallback(scorer, self._graph, edge_type)
+            case UnreachedRanking.TIED:
+                return scorer
+            case _:
+                raise ConfigurationError(
+                    f"unknown unreached ranking {self._unreached!r}"
+                )
 
     def predict(
         self, *, filter_known: bool = False, min_score: float = 0.0

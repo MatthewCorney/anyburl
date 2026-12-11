@@ -33,7 +33,9 @@ In scope:
   and a learned aggregator fitted on held-out triples.
 - `PopularityFallback` ranks candidates no rule reaches by how often they
   fill the queried role, as AnyBURL's zero rules do, without reordering
-  reached candidates.
+  reached candidates. `MultiRelationPredictor.scorer_for` applies it by
+  default; set `PredictionConfig(unreached=UnreachedRanking.TIED)` to leave
+  them tied at zero.
 - Filtered MRR and Hits@K evaluation, per relation. Tied answers take the
   middle of their group by default; `TieHandling.RANDOM` draws a random
   position per query, the convention of AnyBURL's evaluation.

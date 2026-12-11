@@ -1,6 +1,7 @@
 """Prediction settings and the records a predictor returns."""
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 from torch import Tensor
 
@@ -16,11 +17,28 @@ __all__ = [
     "Prediction",
     "PredictionConfig",
     "RuleFiring",
+    "UnreachedRanking",
     "format_chain",
 ]
 
 NO_LENGTH_PENALTY: float = 1.0
 UNPENALISED_BODY_LENGTH: int = 1
+
+
+class UnreachedRanking(StrEnum):
+    """How candidates no rule reaches are ranked against each other.
+
+    Attributes
+    ----------
+    TIED : str
+        Leave them tied at zero.
+    POPULARITY : str
+        Order them, below every reached candidate, by how often they fill
+        the queried role (see :class:`~anyburl.prediction.PopularityFallback`).
+    """
+
+    TIED = "tied"
+    POPULARITY = "popularity"
 
 
 def format_chain(chain: BodyChain) -> str:
@@ -58,6 +76,9 @@ class PredictionConfig:
     grounding_paths : PathKind
         Which body paths ground a rule on a query: only distinct-entity
         paths (object identity) by default, or every path.
+    unreached : UnreachedRanking
+        How :meth:`MultiRelationPredictor.scorer_for` ranks candidates no
+        rule reaches: by role popularity by default, or tied at zero.
 
     Raises
     ------
@@ -71,6 +92,7 @@ class PredictionConfig:
     unseen_negatives: int = NO_UNSEEN_NEGATIVES
     length_penalty: float = NO_LENGTH_PENALTY
     grounding_paths: PathKind = PathKind.DISTINCT_ENTITIES
+    unreached: UnreachedRanking = UnreachedRanking.POPULARITY
 
     def __post_init__(self) -> None:
         """Validate configuration values."""

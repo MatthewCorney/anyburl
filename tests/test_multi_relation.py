@@ -10,8 +10,10 @@ from anyburl import (
     EvaluationConfig,
     LinkPredictionEvaluator,
     MultiRelationPredictor,
+    PredictionConfig,
     RulePredictor,
     RuleSet,
+    UnreachedRanking,
 )
 from anyburl.baselines import ZeroScorer
 from anyburl.core import Triple
@@ -24,6 +26,7 @@ from tests.rules import metrics_with
 LIVES_IN = ("person", "lives_in", "city")
 KNOWS = ("person", "knows", "person")
 NEAR = ("city", "near", "city")
+TIED = PredictionConfig(unreached=UnreachedRanking.TIED)
 
 
 def _cyclic(head: tuple[str, str, str], first: tuple[str, str, str]) -> Rule:
@@ -82,10 +85,10 @@ class TestZeroScorer:
 
 
 class TestMultiRelationPredictor:
-    def test_matches_single_relation_predictor(
+    def test_tied_scorer_matches_single_relation_predictor(
         self, simple_graph: HeteroGraph, rule_set: RuleSet
     ) -> None:
-        multi = MultiRelationPredictor(simple_graph, rule_set)
+        multi = MultiRelationPredictor(simple_graph, rule_set, config=TIED)
         single = RulePredictor(simple_graph, rule_set.for_edge_type(LIVES_IN))
 
         scorer = multi.scorer_for(LIVES_IN)
@@ -93,12 +96,39 @@ class TestMultiRelationPredictor:
         for head_id in range(5):
             assert torch.equal(scorer.score_tails(head_id), single.score_tails(head_id))
 
-    def test_relation_without_rules_scores_zero(
+    def test_default_scorer_ranks_unreached_below_reached(
+        self, simple_graph: HeteroGraph, rule_set: RuleSet
+    ) -> None:
+        multi = MultiRelationPredictor(simple_graph, rule_set)
+        single = RulePredictor(simple_graph, rule_set.for_edge_type(LIVES_IN))
+
+        for head_id in range(5):
+            rules = single.score_tails(head_id)
+            scores = multi.scorer_for(LIVES_IN).score_tails(head_id)
+            reached = rules > 0
+            assert torch.equal(scores[reached], rules[reached].double())
+            if bool(reached.any()) and not bool(reached.all()):
+                assert scores[~reached].max() < scores[reached].min()
+
+    def test_tied_relation_without_rules_scores_zero(
+        self, simple_graph: HeteroGraph, rule_set: RuleSet
+    ) -> None:
+        scorer = MultiRelationPredictor(simple_graph, rule_set, config=TIED).scorer_for(
+            KNOWS
+        )
+
+        assert torch.equal(scorer.score_tails(0), torch.zeros(5))
+
+    def test_default_relation_without_rules_ranks_by_popularity(
         self, simple_graph: HeteroGraph, rule_set: RuleSet
     ) -> None:
         scorer = MultiRelationPredictor(simple_graph, rule_set).scorer_for(KNOWS)
+        tails = simple_graph.edge_index(KNOWS)[1]
+        counts = torch.bincount(tails, minlength=5).double()
 
-        assert torch.equal(scorer.score_tails(0), torch.zeros(5))
+        scores = scorer.score_tails(0)
+
+        assert torch.equal(scores, counts / (counts.max() + 1))
 
     def test_predictor_for_relation_without_rules_raises(
         self, simple_graph: HeteroGraph, rule_set: RuleSet
