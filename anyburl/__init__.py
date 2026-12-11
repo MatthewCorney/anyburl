@@ -53,6 +53,7 @@ from .prediction import (
     PredictionConfig,
     RuleFiring,
     RulePredictor,
+    UnreachedRanking,
 )
 from .reinforced import LengthPolicy
 from .rule import Rule, RuleMetrics, RuleThresholds, RuleType
@@ -111,6 +112,7 @@ __all__ = [
     "TieHandling",
     "Triple",
     "TripleSplit",
+    "UnreachedRanking",
     "ValidationSplit",
     "WalkStrategy",
     "split_target_edges",

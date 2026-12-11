@@ -11,6 +11,7 @@ from .records import (
     Prediction,
     PredictionConfig,
     RuleFiring,
+    UnreachedRanking,
     format_chain,
 )
 from .scoring import ConfidenceAggregation, GroundingWeighting
@@ -29,6 +30,7 @@ __all__ = [
     "RuleEvidence",
     "RuleFiring",
     "RulePredictor",
+    "UnreachedRanking",
     "format_chain",
     "linked_pair_share",
 ]
