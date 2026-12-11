@@ -6,7 +6,7 @@ import torch
 from torch_geometric.data import HeteroData
 
 from anyburl.chain import ChainScanner, PathCounter, build_csr_tables
-from anyburl.core import EdgeTypeTuple, PathKind
+from anyburl.core import EdgeTypeTuple, PathKind, QueryDirection
 from anyburl.exceptions import GraphSchemaError, InvalidRuleError
 from anyburl.graph import HeteroGraph
 from tests import adjacency
@@ -319,6 +319,56 @@ class TestPathCounter:
     def test_rejects_an_unknown_edge_type(self, simple_graph: HeteroGraph) -> None:
         with pytest.raises(GraphSchemaError):
             PathCounter(simple_graph).check((("person", "visited", "city"),))
+
+
+PERSON_CHAINS = (
+    (KNOWS,),
+    (KNOWS, KNOWS),
+    (KNOWS, KNOWS, KNOWS),
+    (LIVES_IN, NEAR),
+    (KNOWS, LIVES_IN),
+    (LIVES_IN, NEAR, NEAR),
+) * 8
+"""Enough chains to overflow the batch buffers a five-entity graph starts with."""
+
+
+class TestPathCounterBatch:
+    @pytest.mark.parametrize("paths", list(PathKind))
+    @pytest.mark.parametrize("direction", list(QueryDirection))
+    def test_matches_counting_each_chain_alone(
+        self,
+        simple_graph: HeteroGraph,
+        paths: PathKind,
+        direction: QueryDirection,
+    ) -> None:
+        batched = PathCounter(simple_graph, paths=paths)
+        alone = PathCounter(simple_graph, paths=paths)
+        count_alone = (
+            alone.from_source if direction is QueryDirection.TAIL else alone.into_target
+        )
+        chains = (
+            PERSON_CHAINS if direction is QueryDirection.TAIL else PERSON_CHAINS[3:4]
+        )
+        plan = batched.plan(chains, direction)
+        num_queries = 5 if direction is QueryDirection.TAIL else 3
+
+        for query in range(num_queries):
+            sizes, nodes, counts = batched.count(plan, query)
+            each = [count_alone(chain, query) for chain in chains]
+            assert sizes.tolist() == [found.numel() for found, _ in each]
+            assert torch.equal(nodes, torch.cat([found for found, _ in each]))
+            assert torch.equal(counts, torch.cat([count for _, count in each]))
+
+    def test_empty_plan_counts_nothing(self, simple_graph: HeteroGraph) -> None:
+        counter = PathCounter(simple_graph)
+
+        sizes, nodes, counts = counter.count(counter.plan([], QueryDirection.TAIL), 0)
+
+        assert sizes.numel() == nodes.numel() == counts.numel() == 0
+
+    def test_plan_rejects_a_broken_chain(self, simple_graph: HeteroGraph) -> None:
+        with pytest.raises(InvalidRuleError):
+            PathCounter(simple_graph).plan([(NEAR, KNOWS)], QueryDirection.TAIL)
 
 
 CITY_LINK = ("city", "near", "city")

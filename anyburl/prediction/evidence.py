@@ -8,13 +8,14 @@ from torch import Tensor
 
 from ..acyclic.evaluation import AcyclicIndex
 from ..acyclic.scoring import AcyclicScorer, Firings
+from ..chain import PathCounter, path_counter_for
 from ..core import BodyChain, EdgeTypeTuple, QueryDirection
 from ..exceptions import ConfigurationError
 from ..graph import HeteroGraph
 from ..rule import RuleType
 from ..rule_evaluation import RuleSet
 from .batch import ChainSideBatch, QueryChainEvidence
-from .grounding import build_groundings
+from .grounding import ChainBatchGrounding, build_groundings
 from .records import AcyclicEvidence, ChainEvidence, PredictionConfig
 from .scoring import GroundingWeighting
 from .sides import ChainSide, SideEvidence, build_chain_sides
@@ -102,8 +103,13 @@ class RuleEvidence:
             build_groundings(graph, results, config.grounding_paths),
             config,
         )
-        self._tail_batch = ChainSideBatch.build(tail_sides, self._num_tails)
-        self._head_batch = ChainSideBatch.build(head_sides, self._num_heads)
+        counter = path_counter_for(graph, config.grounding_paths)
+        self._tail_batch = _side_batch(
+            tail_sides, counter, QueryDirection.TAIL, self._num_tails
+        )
+        self._head_batch = _side_batch(
+            head_sides, counter, QueryDirection.HEAD, self._num_heads
+        )
         self._acyclic = AcyclicScorer(
             graph.cached(AcyclicIndex), results, config.unseen_negatives
         )
@@ -315,3 +321,16 @@ class RuleEvidence:
         slots = torch.full((num_candidates,), UNSELECTED_SLOT, dtype=torch.long)
         slots[candidates] = torch.arange(candidates.numel())
         return slots
+
+
+def _side_batch(
+    sides: list[ChainSide],
+    counter: PathCounter,
+    direction: QueryDirection,
+    num_candidates: int,
+) -> ChainSideBatch:
+    """Batch one direction's sides with a grounding of all their chains."""
+    grounding = ChainBatchGrounding.build(
+        counter, [side.chain for side in sides], direction
+    )
+    return ChainSideBatch.build(sides, grounding, num_candidates)
