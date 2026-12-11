@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor
 
+from .grounding import ChainBatchGrounding
 from .scoring import GroundingWeighting, evidence_weights
 from .sides import ChainSide, SideEvidence
 
@@ -39,6 +40,8 @@ class ChainSideBatch:
     ----------
     sides : tuple[ChainSide, ...]
         The chain sides, in row order.
+    grounding : ChainBatchGrounding
+        Grounds every side's chain, in row order, in one pass.
     num_candidates : int
         Number of entities a query ranks.
     grounded_keys : Tensor
@@ -49,18 +52,26 @@ class ChainSideBatch:
     """
 
     sides: tuple[ChainSide, ...]
+    grounding: ChainBatchGrounding
     num_candidates: int
     grounded_keys: Tensor
     grounded_values: Tensor
 
     @classmethod
-    def build(cls, sides: Sequence[ChainSide], num_candidates: int) -> "ChainSideBatch":
+    def build(
+        cls,
+        sides: Sequence[ChainSide],
+        grounding: ChainBatchGrounding,
+        num_candidates: int,
+    ) -> "ChainSideBatch":
         """Index every side's candidate confidences by row and candidate.
 
         Parameters
         ----------
         sides : Sequence[ChainSide]
             The chain sides, in row order.
+        grounding : ChainBatchGrounding
+            Grounds the sides' chains, in the same order.
         num_candidates : int
             Number of entities a query ranks.
 
@@ -75,6 +86,7 @@ class ChainSideBatch:
         values = [side.candidate_values for side in sides]
         return cls(
             sides=tuple(sides),
+            grounding=grounding,
             num_candidates=num_candidates,
             grounded_keys=torch.cat([torch.zeros(0, dtype=torch.long), *keys]),
             grounded_values=torch.cat([torch.zeros(0), *values]),
@@ -97,13 +109,8 @@ class ChainSideBatch:
         QueryChainEvidence
             One entry per chain and reached candidate, in row order.
         """
-        fetched = [side.fetch(query_id) for side in self.sides]
-        sizes = torch.tensor([found.numel() for found, _ in fetched], dtype=torch.long)
+        sizes, candidates, counts = self.grounding.fetch(query_id)
         rows = torch.repeat_interleave(torch.arange(len(self.sides)), sizes)
-        candidates = torch.cat(
-            [torch.zeros(0, dtype=torch.long), *(found for found, _ in fetched)]
-        )
-        counts = torch.cat([torch.zeros(0), *(count for _, count in fetched)]).float()
         weights = evidence_weights(counts, weighting)
         query_bases = self._query_bases(query_id)[rows]
         grounded_bases = 1.0 - self._grounded_confidences(rows, candidates)

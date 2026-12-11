@@ -7,26 +7,24 @@ from typing import TYPE_CHECKING, assert_never
 import numpy as np
 import torch
 
-from ..core import PathKind
-from ..graph import mirrored_edge_type, validate_chain
-from ._distinct_kernel import count_distinct_paths
-from ._kernel import FRONTIER_SLOTS, count_chain_paths
-from .tables import (
-    CsrTables,
-    chain_level_types,
-    forward_csr_tables,
-    reverse_csr_tables,
-)
+from ..core import BodyChain, PathKind, QueryDirection
+from ._batch_kernel import count_chain_batch
+from ._kernel import FRONTIER_SLOTS
+from .plan import ChainPlan, plan_chains
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from numpy.typing import NDArray
     from torch import Tensor
 
     from ..core import EdgeTypeTuple
     from ..graph import HeteroGraph
 
 __all__ = ["PathCounter", "distinct_path_counter", "path_counter_for"]
+
+INITIAL_BATCH_ROWS: int = 8
+"""Full-width rows the batch output buffers start with; they double on demand."""
 
 
 class PathCounter:
@@ -53,6 +51,9 @@ class PathCounter:
         self._frontier = np.zeros((FRONTIER_SLOTS, width), dtype=np.int64)
         self._out_nodes = np.zeros(width, dtype=np.int64)
         self._out_counts = np.zeros(width, dtype=np.int64)
+        self._batch_nodes = np.zeros(INITIAL_BATCH_ROWS * width, dtype=np.int64)
+        self._batch_counts = np.zeros(INITIAL_BATCH_ROWS * width, dtype=np.int64)
+        self._plans: dict[tuple[BodyChain, QueryDirection], ChainPlan] = {}
 
     def check(self, chain: Sequence[EdgeTypeTuple]) -> None:
         """Raise unless ``chain`` can be counted on this graph.
@@ -70,8 +71,7 @@ class PathCounter:
             If an edge type of ``chain`` is missing from, or empty in, the
             graph.
         """
-        validate_chain(chain)
-        forward_csr_tables(self._graph).edge_ids(chain)
+        self._plan(chain, QueryDirection.TAIL)
 
     def from_source(
         self, chain: Sequence[EdgeTypeTuple], source: int
@@ -95,8 +95,8 @@ class PathCounter:
         InvalidRuleError
             If ``chain`` is empty or does not join end to end.
         """
-        validate_chain(chain)
-        return self._count(chain, source, forward_csr_tables(self._graph))
+        _, nodes, counts = self.count(self._plan(chain, QueryDirection.TAIL), source)
+        return nodes, counts
 
     def into_target(
         self, chain: Sequence[EdgeTypeTuple], target: int
@@ -120,67 +120,116 @@ class PathCounter:
         InvalidRuleError
             If ``chain`` is empty or does not join end to end.
         """
-        validate_chain(chain)
-        backwards = tuple(mirrored_edge_type(et) for et in reversed(tuple(chain)))
-        return self._count(backwards, target, reverse_csr_tables(self._graph))
+        _, nodes, counts = self.count(self._plan(chain, QueryDirection.HEAD), target)
+        return nodes, counts
 
-    def _count(
-        self, chain: Sequence[EdgeTypeTuple], source: int, tables: CsrTables
-    ) -> tuple[Tensor, Tensor]:
-        """Run the kernel over one direction's tables and sort its output."""
-        match self._paths:
-            case PathKind.ALL:
-                size = self._count_all(chain, source, tables)
-            case PathKind.DISTINCT_ENTITIES:
-                size = self._count_distinct(chain, source, tables)
-            case _ as unreachable:
-                assert_never(unreachable)
-        order = np.argsort(self._out_nodes[:size], kind="stable")
-        nodes = self._out_nodes[:size][order]
-        counts = self._out_counts[:size][order]
+    def plan(
+        self, chains: Sequence[Sequence[EdgeTypeTuple]], direction: QueryDirection
+    ) -> ChainPlan:
+        """Resolve chains once, for :meth:`count` to ground on many queries.
+
+        Parameters
+        ----------
+        chains : Sequence[Sequence[EdgeTypeTuple]]
+            Body edge types of each chain, in forward chain order.
+        direction : QueryDirection
+            ``TAIL`` counts from each chain's source, ``HEAD`` back from its
+            target.
+
+        Returns
+        -------
+        ChainPlan
+            The resolved chains.
+
+        Raises
+        ------
+        InvalidRuleError
+            If a chain is empty or does not join end to end.
+        GraphSchemaError
+            If an edge type is missing from, or empty in, the graph.
+        """
+        return plan_chains(self._graph, chains, direction)
+
+    def count(self, plan: ChainPlan, query: int) -> tuple[Tensor, Tensor, Tensor]:
+        """Count every chain of ``plan`` from ``query`` in one kernel pass.
+
+        Parameters
+        ----------
+        plan : ChainPlan
+            Chains from :meth:`plan`.
+        query : int
+            The entity every chain is counted from.
+
+        Returns
+        -------
+        tuple[Tensor, Tensor, Tensor]
+            How many entities each chain reaches, then every chain's reached
+            entity ids, ascending within each chain, and their float path
+            counts, chains in plan order.
+        """
+        sizes = np.zeros(plan.num_chains, dtype=np.int64)
+        next_chain, written = 0, 0
+        while True:
+            next_chain = self._count_from(plan, query, next_chain, written, sizes)
+            written = int(sizes[:next_chain].sum())
+            if next_chain == plan.num_chains:
+                break
+            self._grow_batch()
         return (
-            torch.from_numpy(nodes),
-            torch.from_numpy(counts).to(torch.float32),
+            torch.from_numpy(sizes),
+            torch.from_numpy(self._batch_nodes[:written].copy()),
+            torch.from_numpy(self._batch_counts[:written]).to(torch.float32),
         )
 
-    def _count_all(
-        self, chain: Sequence[EdgeTypeTuple], source: int, tables: CsrTables
+    def _count_from(
+        self,
+        plan: ChainPlan,
+        query: int,
+        first_chain: int,
+        written: int,
+        sizes: NDArray[np.int64],
     ) -> int:
-        """Count every path, writing the ends and counts to the out buffers."""
-        size: int = count_chain_paths(
+        """Run the batch kernel from ``first_chain``; return the first left over."""
+        tables = plan.tables
+        next_chain: int = count_chain_batch(
             tables.crow_all,
             tables.col_all,
             tables.crow_offsets,
             tables.col_offsets,
-            tables.edge_ids(chain),
-            source,
+            plan.edge_ids,
+            plan.edge_starts,
+            plan.level_types,
+            plan.level_starts,
+            self._paths is PathKind.DISTINCT_ENTITIES,
+            query,
+            first_chain,
+            written,
             self._counts,
             self._frontier,
             self._out_nodes,
             self._out_counts,
+            sizes,
+            self._batch_nodes,
+            self._batch_counts,
         )
-        return size
+        return next_chain
 
-    def _count_distinct(
-        self, chain: Sequence[EdgeTypeTuple], source: int, tables: CsrTables
-    ) -> int:
-        """Count distinct-entity paths, writing ends and counts to the out buffers."""
-        path_counts = self._counts[0]
-        size: int = count_distinct_paths(
-            tables.crow_all,
-            tables.col_all,
-            tables.crow_offsets,
-            tables.col_offsets,
-            tables.edge_ids(chain),
-            chain_level_types(self._graph, chain),
-            source,
-            path_counts,
-            self._out_nodes,
-        )
-        ends = self._out_nodes[:size]
-        self._out_counts[:size] = path_counts[ends]
-        path_counts[ends] = 0
-        return size
+    def _grow_batch(self) -> None:
+        """Double the batch output buffers, keeping what they hold."""
+        capacity = 2 * self._batch_nodes.shape[0]
+        self._batch_nodes = np.resize(self._batch_nodes, capacity)
+        self._batch_counts = np.resize(self._batch_counts, capacity)
+
+    def _plan(
+        self, chain: Sequence[EdgeTypeTuple], direction: QueryDirection
+    ) -> ChainPlan:
+        """Return the cached one-chain plan of ``chain`` counted in ``direction``."""
+        key = (tuple(chain), direction)
+        plan = self._plans.get(key)
+        if plan is None:
+            plan = self.plan([chain], direction)
+            self._plans[key] = plan
+        return plan
 
 
 def distinct_path_counter(graph: HeteroGraph) -> PathCounter:

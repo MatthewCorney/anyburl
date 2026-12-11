@@ -1,17 +1,23 @@
 """Grounding body chains against the graph, one query entity at a time."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from torch import Tensor
 
 from .._logging import get_logger
-from ..chain import PathCounter, path_counter_for
-from ..core import BodyChain, PathKind
+from ..chain import ChainPlan, PathCounter, path_counter_for
+from ..core import BodyChain, PathKind, QueryDirection
 from ..graph import HeteroGraph
 from ..rule import Rule, RuleType
 from ..rule_evaluation import RuleSet
 
-__all__ = ["ChainGrounding", "body_chain_key", "build_groundings"]
+__all__ = [
+    "ChainBatchGrounding",
+    "ChainGrounding",
+    "body_chain_key",
+    "build_groundings",
+]
 
 logger = get_logger(__name__)
 
@@ -38,6 +44,63 @@ class ChainGrounding:
     def column(self, query_id: int) -> tuple[Tensor, Tensor]:
         """Return candidates reaching ``query_id``, with grounding counts."""
         return self.counter.into_target(self.chain, query_id)
+
+
+@dataclass(frozen=True, slots=True)
+class ChainBatchGrounding:
+    """Every body chain of one query direction, grounded in one pass.
+
+    Parameters
+    ----------
+    counter : PathCounter
+        Counts the chains' paths on the graph.
+    plan : ChainPlan
+        The chains, resolved for that direction.
+    """
+
+    counter: PathCounter
+    plan: ChainPlan
+
+    @classmethod
+    def build(
+        cls,
+        counter: PathCounter,
+        chains: Sequence[BodyChain],
+        direction: QueryDirection,
+    ) -> "ChainBatchGrounding":
+        """Resolve ``chains`` for grounding queries in ``direction``.
+
+        Parameters
+        ----------
+        counter : PathCounter
+            Counts the chains' paths on the graph.
+        chains : Sequence[BodyChain]
+            The body chains, in row order.
+        direction : QueryDirection
+            ``TAIL`` grounds from a head, ``HEAD`` from a tail.
+
+        Returns
+        -------
+        ChainBatchGrounding
+            The batch grounding.
+        """
+        return cls(counter, counter.plan(chains, direction))
+
+    def fetch(self, query_id: int) -> tuple[Tensor, Tensor, Tensor]:
+        """Return each chain's candidate count, then all candidates and counts.
+
+        Parameters
+        ----------
+        query_id : int
+            The entity being queried.
+
+        Returns
+        -------
+        tuple[Tensor, Tensor, Tensor]
+            Candidates per chain, every chain's candidate ids, ascending
+            within each chain, and their grounding counts.
+        """
+        return self.counter.count(self.plan, query_id)
 
 
 def body_chain_key(rule: Rule) -> BodyChain:
