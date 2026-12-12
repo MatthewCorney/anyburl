@@ -73,6 +73,7 @@ ignore = [
 "anyburl/walk/_numba_kernel.py" = ["PLR0913", "PLR0917", "PLR0912", "PLR0915", "C901"]
 "anyburl/chain/_distinct_kernel.py" = ["PLR0913", "PLR0917"]
 "anyburl/chain/_batch_kernel.py" = ["PLR0913", "PLR0917", "FBT001"]
+"anyburl/prediction/_lexicographic_kernel.py" = ["PLR0913", "PLR0917"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["anyburl"]
