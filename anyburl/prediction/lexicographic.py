@@ -4,7 +4,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from ._lexicographic_kernel import fill_top_contributions
+from ._lexicographic_kernel import score_sorted_rows, table_reached
 
 __all__ = ["LEXICOGRAPHIC_DEPTH", "lexicographic_scores"]
 
@@ -49,44 +49,12 @@ def lexicographic_scores(
         ``(num_candidates,)`` float64 scores; zero where nothing contributes.
     """
     scores = np.zeros(num_candidates, dtype=np.float64)
-    table = np.zeros((num_candidates, depth), dtype=values.numpy().dtype)
-    filled = np.zeros(num_candidates, dtype=np.int64)
-    fill_top_contributions(candidates.numpy(), values.numpy(), table, filled)
-    reached = np.flatnonzero(filled)
+    reached, rows, filled = table_reached(
+        candidates.numpy(), values.numpy(), num_candidates, depth
+    )
     if reached.size == 0:
         return torch.from_numpy(scores)
-    order, dense = _lexicographic_order(table[reached])
-    best = table[reached[order], 0].astype(np.float64)
-    scores[reached[order]] = best + _tie_offsets(best, dense)
+    used = rows[:, : int(filled.max())]
+    order = np.lexsort(used.T[::-1])
+    score_sorted_rows(scores, reached, rows, order, OFFSET_SHARE, TOP_GAP)
     return torch.from_numpy(scores)
-
-
-def _lexicographic_order(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return the ascending lexicographic order of rows and their dense ranks."""
-    order = np.lexsort(rows.T[::-1])
-    ordered = rows[order]
-    is_new = np.empty(order.size, dtype=bool)
-    is_new[0] = False
-    np.any(ordered[1:] != ordered[:-1], axis=1, out=is_new[1:])
-    return order, np.cumsum(is_new)
-
-
-def _tie_offsets(best: np.ndarray, dense: np.ndarray) -> np.ndarray:
-    """Spread each strongest-value group by its lexicographic rank.
-
-    ``best`` and ``dense`` are in lexicographic order, so each group of
-    equal strongest values is a contiguous run. A row's offset is its rank
-    within that run, scaled into the gap below the next stronger value.
-    """
-    starts_group = np.empty(best.size, dtype=bool)
-    starts_group[0] = True
-    np.not_equal(best[1:], best[:-1], out=starts_group[1:])
-    starts = np.flatnonzero(starts_group)
-    group = np.cumsum(starts_group) - 1
-    gaps = np.append(np.diff(best[starts]), TOP_GAP)
-    lowest = dense[starts]
-    highest = np.append(dense[starts[1:] - 1], dense[-1])
-    place = (dense - lowest[group]).astype(np.float64)
-    span = (highest - lowest + 1)[group].astype(np.float64)
-    offsets: np.ndarray = place / span * OFFSET_SHARE * gaps[group]
-    return offsets
