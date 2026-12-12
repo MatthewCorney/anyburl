@@ -11,7 +11,7 @@ import numpy as np
 from numba import njit
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def table_reached(
     candidates: np.ndarray, values: np.ndarray, num_candidates: int, depth: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -57,7 +57,7 @@ def table_reached(
     return reached, table[reached], filled[reached]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def score_sorted_rows(
     scores: np.ndarray,
     reached: np.ndarray,

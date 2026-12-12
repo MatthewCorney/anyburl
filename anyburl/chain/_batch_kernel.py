@@ -15,7 +15,7 @@ from ._distinct_kernel import count_distinct_paths
 from ._kernel import count_chain_paths
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def count_chain_batch(
     crow_all: np.ndarray,
     col_all: np.ndarray,

@@ -8,6 +8,7 @@ from anyburl.core import Triple
 from anyburl.evaluation import (
     EvaluationConfig,
     LinkPredictionEvaluator,
+    QueryRank,
     TieHandling,
     rank_queries_with_each,
     rank_with_ties,
@@ -357,3 +358,58 @@ class TestRankQueriesWithEach:
         )
 
         assert ranked == {"negative": ()}
+
+
+class TestThreadedRanking:
+    @pytest.fixture
+    def triples(self) -> list[Triple]:
+        return [
+            Triple(
+                head_id=head,
+                tail_id=tail,
+                head_type="person",
+                tail_type="city",
+                relation="lives_in",
+            )
+            for head in range(3)
+            for tail in range(3)
+        ]
+
+    @pytest.mark.parametrize("num_threads", [2, 4])
+    @pytest.mark.parametrize("tie_handling", [TieHandling.AVERAGE, TieHandling.RANDOM])
+    def test_ranks_match_one_thread(
+        self,
+        perfect_eval_graph: HeteroGraph,
+        cyclic_rule: Rule,
+        triples: list[Triple],
+        num_threads: int,
+        tie_handling: TieHandling,
+    ) -> None:
+        predictor = RulePredictor(
+            perfect_eval_graph, RuleSet.of([(cyclic_rule, metrics_with(0.9))])
+        )
+
+        def ranks(threads: int) -> tuple[QueryRank, ...]:
+            config = EvaluationConfig(tie_handling=tie_handling, num_threads=threads)
+            evaluator = LinkPredictionEvaluator(predictor, perfect_eval_graph, config)
+            return evaluator.rank_queries(triples)
+
+        assert ranks(num_threads) == ranks(1)
+
+    def test_restores_torch_thread_count(
+        self, perfect_eval_graph: HeteroGraph, cyclic_rule: Rule, triples: list[Triple]
+    ) -> None:
+        predictor = RulePredictor(
+            perfect_eval_graph, RuleSet.of([(cyclic_rule, metrics_with(0.9))])
+        )
+        before = torch.get_num_threads()
+
+        LinkPredictionEvaluator(
+            predictor, perfect_eval_graph, EvaluationConfig(num_threads=3)
+        ).rank_queries(triples)
+
+        assert torch.get_num_threads() == before
+
+    def test_rejects_fewer_than_one_thread(self) -> None:
+        with pytest.raises(ConfigurationError, match="num_threads"):
+            EvaluationConfig(num_threads=0)
