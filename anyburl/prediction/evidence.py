@@ -1,5 +1,6 @@
 """Ground learned rules and report their evidence for every candidate of a query."""
 
+import threading
 from dataclasses import dataclass
 from typing import assert_never
 
@@ -113,7 +114,7 @@ class RuleEvidence:
         self._acyclic = AcyclicScorer(
             graph.cached(AcyclicIndex), results, config.unseen_negatives
         )
-        self._memo: _QueryMemo | None = None
+        self._local = threading.local()
 
     @property
     def head_edge_type(self) -> EdgeTypeTuple:
@@ -168,11 +169,13 @@ class RuleEvidence:
         return memo.firings
 
     def _memo_for(self, direction: QueryDirection, query_id: int) -> _QueryMemo:
-        """Return this query's memo, starting a new one for a new query."""
+        """Return this thread's memo of the query, starting one for a new query."""
         key = (direction, query_id)
-        if self._memo is None or self._memo.key != key:
-            self._memo = _QueryMemo(key)
-        return self._memo
+        memo: _QueryMemo | None = getattr(self._local, "memo", None)
+        if memo is None or memo.key != key:
+            memo = _QueryMemo(key)
+            self._local.memo = memo
+        return memo
 
     def _query_chain_evidence(
         self, direction: QueryDirection, query_id: int

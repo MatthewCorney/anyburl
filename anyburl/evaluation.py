@@ -1,7 +1,9 @@
 """Link prediction evaluation: MRR and Hits@K metrics."""
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import assert_never
@@ -50,6 +52,12 @@ TIE_MIDPOINT_FRACTION: float = 0.5
 
 SOLE_SCORER: str = "scorer"
 """Label of the one scorer :meth:`LinkPredictionEvaluator.rank_queries` ranks."""
+
+SINGLE_THREAD: int = 1
+"""Thread count that ranks queries in the calling thread."""
+
+CHUNKS_PER_THREAD: int = 4
+"""Chunks of the visit order per thread, so threads finish close together."""
 
 
 class TieHandling(StrEnum):
@@ -165,12 +173,31 @@ class EvaluationConfig:
         How to rank a target tied with other candidates.
     seed : int
         Seed of the per-query draws under :attr:`TieHandling.RANDOM`.
+    num_threads : int
+        Threads ranking queries concurrently. Ranks do not depend on it;
+        scorers must be safe to share between threads, as the rule
+        predictors are. While more than one thread ranks, torch's own
+        intra-op threads are set to one, process-wide, and then restored:
+        nested parallelism makes small tensor operations far slower.
+
+    Raises
+    ------
+    ConfigurationError
+        If ``num_threads`` is less than one.
     """
 
     k_values: tuple[int, ...] = DEFAULT_K_VALUES
     filter_known: bool = True
     tie_handling: TieHandling = TieHandling.AVERAGE
     seed: int = DEFAULT_RANDOM_SEED
+    num_threads: int = SINGLE_THREAD
+
+    def __post_init__(self) -> None:
+        """Validate the thread count."""
+        if self.num_threads < SINGLE_THREAD:
+            raise ConfigurationError(
+                f"num_threads must be at least 1, got {self.num_threads}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,10 +380,8 @@ def rank_queries_with_each(
         key=lambda index: (queries[index].direction, queries[index].entity_id),
     )
     ranks = {label: [0.0] * len(queries) for label in scorers}
-    for index in visit_order:
-        query = queries[index]
-        for label, scorer in scorers.items():
-            ranks[label][index] = query.rank(query.scores(scorer), config)
+    for index, label, rank in _rank_in_chunks(queries, visit_order, scorers, config):
+        ranks[label][index] = rank
     return {
         label: tuple(
             QueryRank(query.direction, query.target_id, rank)
@@ -364,6 +389,50 @@ def rank_queries_with_each(
         )
         for label, label_ranks in ranks.items()
     }
+
+
+def _rank_in_chunks(
+    queries: Sequence[_Query],
+    visit_order: Sequence[int],
+    scorers: Mapping[str, EntityScorer],
+    config: EvaluationConfig,
+) -> list[tuple[int, str, float]]:
+    """Rank queries in contiguous chunks of the visit order, on ``num_threads``.
+
+    Contiguous chunks keep each thread's queries grouped by entity, so a
+    thread grounds a query once for all scorers.
+    """
+
+    def rank_chunk(chunk: Sequence[int]) -> list[tuple[int, str, float]]:
+        return [
+            (index, label, queries[index].rank(queries[index].scores(scorer), config))
+            for index in chunk
+            for label, scorer in scorers.items()
+        ]
+
+    if config.num_threads == SINGLE_THREAD:
+        return rank_chunk(visit_order)
+    num_chunks = config.num_threads * CHUNKS_PER_THREAD
+    size = max(1, -(-len(visit_order) // num_chunks))
+    chunks = [
+        visit_order[start : start + size] for start in range(0, len(visit_order), size)
+    ]
+    with (
+        _single_intra_op_thread(),
+        ThreadPoolExecutor(max_workers=config.num_threads) as pool,
+    ):
+        return [entry for ranked in pool.map(rank_chunk, chunks) for entry in ranked]
+
+
+@contextmanager
+def _single_intra_op_thread() -> Iterator[None]:
+    """Run torch operations on one intra-op thread, restoring the count after."""
+    previous = torch.get_num_threads()
+    torch.set_num_threads(SINGLE_THREAD)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(previous)
 
 
 def _queries_of(known: HeteroGraph, test_triples: Sequence[Triple]) -> list[_Query]:

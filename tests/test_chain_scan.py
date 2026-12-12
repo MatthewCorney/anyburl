@@ -1,5 +1,7 @@
 """Tests for counting chain groundings without materialising the product."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pytest
 import torch
@@ -358,6 +360,25 @@ class TestPathCounterBatch:
             assert sizes.tolist() == [found.numel() for found, _ in each]
             assert torch.equal(nodes, torch.cat([found for found, _ in each]))
             assert torch.equal(counts, torch.cat([count for _, count in each]))
+
+    def test_threads_sharing_a_counter_count_correctly(
+        self, simple_graph: HeteroGraph
+    ) -> None:
+        shared = PathCounter(simple_graph)
+        plan = shared.plan(PERSON_CHAINS, QueryDirection.TAIL)
+        queries = [query for _ in range(20) for query in range(5)]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            counted = list(pool.map(lambda query: shared.count(plan, query), queries))
+
+        alone = PathCounter(simple_graph)
+        for query, (sizes, nodes, counts) in zip(queries, counted, strict=True):
+            expected = alone.count(
+                alone.plan(PERSON_CHAINS, QueryDirection.TAIL), query
+            )
+            assert torch.equal(sizes, expected[0])
+            assert torch.equal(nodes, expected[1])
+            assert torch.equal(counts, expected[2])
 
     def test_empty_plan_counts_nothing(self, simple_graph: HeteroGraph) -> None:
         counter = PathCounter(simple_graph)

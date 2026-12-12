@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, assert_never
 
 import numpy as np
 import torch
+from numpy.typing import NDArray
 
 from ..core import BodyChain, PathKind, QueryDirection
 from ._batch_kernel import count_chain_batch
@@ -15,7 +18,6 @@ from .plan import ChainPlan, plan_chains
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from numpy.typing import NDArray
     from torch import Tensor
 
     from ..core import EdgeTypeTuple
@@ -27,13 +29,43 @@ INITIAL_BATCH_ROWS: int = 8
 """Full-width rows the batch output buffers start with; they double on demand."""
 
 
+@dataclass(slots=True)
+class _CountScratch:
+    """One thread's kernel scratch and batch output buffers."""
+
+    counts: NDArray[np.int64]
+    frontier: NDArray[np.int64]
+    out_nodes: NDArray[np.int64]
+    out_counts: NDArray[np.int64]
+    batch_nodes: NDArray[np.int64]
+    batch_counts: NDArray[np.int64]
+
+    @classmethod
+    def sized(cls, width: int) -> _CountScratch:
+        """Return zeroed buffers for entity types of up to ``width`` entities."""
+        return cls(
+            counts=np.zeros((FRONTIER_SLOTS, width), dtype=np.int64),
+            frontier=np.zeros((FRONTIER_SLOTS, width), dtype=np.int64),
+            out_nodes=np.zeros(width, dtype=np.int64),
+            out_counts=np.zeros(width, dtype=np.int64),
+            batch_nodes=np.zeros(INITIAL_BATCH_ROWS * width, dtype=np.int64),
+            batch_counts=np.zeros(INITIAL_BATCH_ROWS * width, dtype=np.int64),
+        )
+
+    def grow(self) -> None:
+        """Double the batch output buffers, keeping what they hold."""
+        capacity = 2 * self.batch_nodes.shape[0]
+        self.batch_nodes = np.resize(self.batch_nodes, capacity)
+        self.batch_counts = np.resize(self.batch_counts, capacity)
+
+
 class PathCounter:
     """Counts the paths a body chain takes from one entity to every other.
 
     Equivalent to reading one row (or column) of the product of the chain's
     adjacency matrices, without building the product. One instance serves
-    every chain on a graph; share it via :func:`path_counter_for`. Its
-    scratch buffers make it unsafe to call from several threads at once.
+    every chain on a graph; share it via :func:`path_counter_for`. Each
+    thread counts with its own scratch buffers, so threads may share it.
 
     Parameters
     ----------
@@ -46,13 +78,8 @@ class PathCounter:
     def __init__(self, graph: HeteroGraph, *, paths: PathKind = PathKind.ALL) -> None:
         self._graph = graph
         self._paths = paths
-        width = max(graph.node_count(node_type) for node_type in graph.node_types)
-        self._counts = np.zeros((FRONTIER_SLOTS, width), dtype=np.int64)
-        self._frontier = np.zeros((FRONTIER_SLOTS, width), dtype=np.int64)
-        self._out_nodes = np.zeros(width, dtype=np.int64)
-        self._out_counts = np.zeros(width, dtype=np.int64)
-        self._batch_nodes = np.zeros(INITIAL_BATCH_ROWS * width, dtype=np.int64)
-        self._batch_counts = np.zeros(INITIAL_BATCH_ROWS * width, dtype=np.int64)
+        self._width = max(graph.node_count(node_type) for node_type in graph.node_types)
+        self._local = threading.local()
         self._plans: dict[tuple[BodyChain, QueryDirection], ChainPlan] = {}
 
     def check(self, chain: Sequence[EdgeTypeTuple]) -> None:
@@ -167,29 +194,41 @@ class PathCounter:
             entity ids, ascending within each chain, and their float path
             counts, chains in plan order.
         """
+        scratch = self._scratch()
         sizes = np.zeros(plan.num_chains, dtype=np.int64)
         next_chain, written = 0, 0
         while True:
-            next_chain = self._count_from(plan, query, next_chain, written, sizes)
+            next_chain = self._count_from(
+                plan, query, (next_chain, written), sizes, scratch
+            )
             written = int(sizes[:next_chain].sum())
             if next_chain == plan.num_chains:
                 break
-            self._grow_batch()
+            scratch.grow()
         return (
             torch.from_numpy(sizes),
-            torch.from_numpy(self._batch_nodes[:written].copy()),
-            torch.from_numpy(self._batch_counts[:written]).to(torch.float32),
+            torch.from_numpy(scratch.batch_nodes[:written].copy()),
+            torch.from_numpy(scratch.batch_counts[:written]).to(torch.float32),
         )
+
+    def _scratch(self) -> _CountScratch:
+        """Return this thread's scratch buffers, creating them on first use."""
+        scratch: _CountScratch | None = getattr(self._local, "scratch", None)
+        if scratch is None:
+            scratch = _CountScratch.sized(self._width)
+            self._local.scratch = scratch
+        return scratch
 
     def _count_from(
         self,
         plan: ChainPlan,
         query: int,
-        first_chain: int,
-        written: int,
+        resume: tuple[int, int],
         sizes: NDArray[np.int64],
+        scratch: _CountScratch,
     ) -> int:
-        """Run the batch kernel from ``first_chain``; return the first left over."""
+        """Run the batch kernel from ``resume`` (chain, written); return the next."""
+        first_chain, written = resume
         tables = plan.tables
         next_chain: int = count_chain_batch(
             tables.crow_all,
@@ -204,21 +243,15 @@ class PathCounter:
             query,
             first_chain,
             written,
-            self._counts,
-            self._frontier,
-            self._out_nodes,
-            self._out_counts,
+            scratch.counts,
+            scratch.frontier,
+            scratch.out_nodes,
+            scratch.out_counts,
             sizes,
-            self._batch_nodes,
-            self._batch_counts,
+            scratch.batch_nodes,
+            scratch.batch_counts,
         )
         return next_chain
-
-    def _grow_batch(self) -> None:
-        """Double the batch output buffers, keeping what they hold."""
-        capacity = 2 * self._batch_nodes.shape[0]
-        self._batch_nodes = np.resize(self._batch_nodes, capacity)
-        self._batch_counts = np.resize(self._batch_counts, capacity)
 
     def _plan(
         self, chain: Sequence[EdgeTypeTuple], direction: QueryDirection
