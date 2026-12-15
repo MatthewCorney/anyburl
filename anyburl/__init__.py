@@ -44,6 +44,7 @@ from .exceptions import (
     NotFittedError,
 )
 from .graph import HeteroGraph
+from .parallel import RelationFit, fit_relations_anytime
 from .pipeline import AnyBURL, AnyBURLConfig
 from .prediction import (
     ConfidenceAggregation,
@@ -100,6 +101,7 @@ __all__ = [
     "Prediction",
     "PredictionConfig",
     "QueryDirection",
+    "RelationFit",
     "Rule",
     "RuleFiring",
     "RuleMetrics",
@@ -115,6 +117,7 @@ __all__ = [
     "UnreachedRanking",
     "ValidationSplit",
     "WalkStrategy",
+    "fit_relations_anytime",
     "split_target_edges",
     "split_with_validation",
     "summarize_ranks",
