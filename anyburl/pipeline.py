@@ -14,6 +14,7 @@ from .acyclic import (
     every_triple,
     generalize_acyclic,
 )
+from .acyclic.batch import learn_acyclic_rules
 from .aggregation import AggregatedScorer, AggregationSetup, fit_aggregated_scorer
 from .anytime import (
     AnytimeConfig,
@@ -311,13 +312,7 @@ class AnyBURL:
             graph, self.config.sampler_config()
         ).sample()
         self._sample_acyclic(graph)
-        rules = {
-            rule: None
-            for step in self.acyclic_steps
-            for rule in generalize_acyclic(step)
-        }
-        evaluator = RuleEvaluator(graph, self.config.rule_config())
-        return evaluator.evaluate_batch(list(rules))
+        return learn_acyclic_rules(self.acyclic_steps, graph, self.config.rule_config())
 
     def predict(
         self,

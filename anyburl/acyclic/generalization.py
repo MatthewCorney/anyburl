@@ -7,7 +7,7 @@ from typing import assert_never
 from ..core import EdgeTypeTuple
 from ..rule.model import Atom, Rule, RuleType, Term
 
-__all__ = ["AcyclicStep", "WalkAnchor", "generalize_acyclic"]
+__all__ = ["AcyclicStep", "WalkAnchor", "acyclic_rule", "generalize_acyclic"]
 
 SUBJECT_VARIABLE: str = "X"
 OBJECT_VARIABLE: str = "Y"
@@ -71,6 +71,29 @@ def generalize_acyclic(step: AcyclicStep) -> list[Rule]:
     list[Rule]
         The non-tautological rules, grounded first.
     """
+    rules = [
+        acyclic_rule(step, neighbor_id=neighbor_id)
+        for neighbor_id in (step.neighbor_id, None)
+    ]
+    return [rule for rule in rules if not rule.is_tautological]
+
+
+def acyclic_rule(step: AcyclicStep, *, neighbor_id: int | None) -> Rule:
+    """Build the acyclic rule of ``step``, grounded on ``neighbor_id`` or open.
+
+    Parameters
+    ----------
+    step : AcyclicStep
+        The step whose target, anchor, constant and body edge type the rule
+        takes; its own ``neighbor_id`` is ignored.
+    neighbor_id : int | None
+        The body object's constant, or ``None`` for a variable.
+
+    Returns
+    -------
+    Rule
+        ``r(X, c) :- b(X, d)`` (or ``b(X, A)``), mirrored for a tail anchor.
+    """
     head_type, relation, tail_type = step.target_edge_type
     _, body_relation, neighbor_type = step.body_edge_type
 
@@ -92,16 +115,13 @@ def generalize_acyclic(step: AcyclicStep) -> list[Rule]:
         case _ as unreachable:
             assert_never(unreachable)
 
-    ends = (
-        Term.constant(step.neighbor_id, node_type=neighbor_type),
-        Term.variable(UNBOUND_VARIABLE, node_type=neighbor_type),
+    end = (
+        Term.variable(UNBOUND_VARIABLE, node_type=neighbor_type)
+        if neighbor_id is None
+        else Term.constant(neighbor_id, node_type=neighbor_type)
     )
-    rules = [
-        Rule(
-            head=head,
-            body=(Atom(relation=body_relation, subject=free, object_=end),),
-            rule_type=RuleType.ACYCLIC,
-        )
-        for end in ends
-    ]
-    return [rule for rule in rules if not rule.is_tautological]
+    return Rule(
+        head=head,
+        body=(Atom(relation=body_relation, subject=free, object_=end),),
+        rule_type=RuleType.ACYCLIC,
+    )

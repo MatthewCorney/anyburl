@@ -74,6 +74,7 @@ ignore = [
 "anyburl/chain/_distinct_kernel.py" = ["PLR0913", "PLR0917"]
 "anyburl/chain/_batch_kernel.py" = ["PLR0913", "PLR0917", "FBT001"]
 "anyburl/prediction/_lexicographic_kernel.py" = ["PLR0913", "PLR0917"]
+"anyburl/acyclic/_kernel.py" = ["PLR0913", "PLR0917"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["anyburl"]
@@ -122,6 +123,10 @@ disallow_untyped_decorators = false
 
 [[tool.mypy.overrides]]
 module = "anyburl.chain._batch_kernel"
+disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+module = "anyburl.acyclic._kernel"
 disallow_untyped_decorators = false
 
 [[tool.mypy.overrides]]
