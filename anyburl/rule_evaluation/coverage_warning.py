@@ -49,11 +49,23 @@ class HeadCoverageWarning:
             by_type[rule.rule_type].append(metrics_by_rule[rule])
 
         for rule_type, metrics in by_type.items():
-            if rule_type in self._warned_types:
-                continue
-            eliminated = self._eliminated_by_head_coverage(rule_type, metrics)
-            if not eliminated:
-                continue
+            self.check_type(rule_type, metrics)
+
+    def check_type(self, rule_type: RuleType, metrics: Sequence[RuleMetrics]) -> None:
+        """Warn when head coverage alone removes every rule of ``rule_type``.
+
+        Parameters
+        ----------
+        rule_type : RuleType
+            The type the metrics belong to.
+        metrics : Sequence[RuleMetrics]
+            Metrics of the evaluated rules of that type. Rules below the
+            support floor may be left out: they are never reported.
+        """
+        if rule_type in self._warned_types:
+            return
+        eliminated = self._eliminated_by_head_coverage(rule_type, metrics)
+        if eliminated:
             self._warned_types.add(rule_type)
             logger.warning(
                 "All %d %s rules that met support and confidence were removed "
