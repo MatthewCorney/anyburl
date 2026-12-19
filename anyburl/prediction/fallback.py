@@ -19,6 +19,9 @@ __all__ = ["FALLBACK_SHARE", "PopularityFallback"]
 FALLBACK_SHARE: float = 0.5
 """Share of the lowest positive score the most popular unreached candidate gets."""
 
+NO_REACHED_CEILING: float = 1.0
+"""Ceiling for unreached scores when no candidate is reached."""
+
 UNREACHED_SCORE: float = 0.0
 """Score a rule scorer gives a candidate no rule reaches."""
 
@@ -93,7 +96,11 @@ def _with_fallback(scores: Tensor, shares: Tensor) -> Tensor:
     if not bool(unreached.any()):
         return scores
     positive = scores[scores > UNREACHED_SCORE]
-    ceiling = float(positive.min()) * FALLBACK_SHARE if positive.numel() > 0 else 1.0
+    ceiling = (
+        float(positive.min()) * FALLBACK_SHARE
+        if positive.numel() > 0
+        else NO_REACHED_CEILING
+    )
     filled = scores.to(torch.float64, copy=True)
     filled[unreached] = ceiling * shares[unreached]
     return filled

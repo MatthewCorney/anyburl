@@ -155,20 +155,21 @@ class RulePredictor:
             if weight is None:
                 continue
             groundings, evidence = weight
-            for confidence in (
+            confidences = (
                 side.confidence_for(head_id),
                 side.candidate_confidences.get(tail_id),
-            ):
-                if confidence is not None:
-                    firings.append(
-                        RuleFiring(
-                            chain=side.chain,
-                            rule_type=side.rule_type,
-                            confidence=confidence,
-                            groundings=groundings,
-                            contribution=1.0 - (1.0 - confidence) ** evidence,
-                        )
-                    )
+            )
+            firings.extend(
+                RuleFiring(
+                    chain=side.chain,
+                    rule_type=side.rule_type,
+                    confidence=confidence,
+                    groundings=groundings,
+                    contribution=1.0 - (1.0 - confidence) ** evidence,
+                )
+                for confidence in confidences
+                if confidence is not None
+            )
         firings.sort(key=lambda firing: firing.contribution, reverse=True)
         return tuple(firings)
 

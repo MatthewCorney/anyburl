@@ -45,15 +45,12 @@ class StepTables:
         one kernel serves both weightings.
     num_node_types : int
         Number of node types, needed to decode the block index.
-    pruned : bool
-        Whether unreachable destinations were removed.
     """
 
     edges: NDArray[np.int64]
     offsets: NDArray[np.int64]
     cumulative_weights: NDArray[np.float64]
     num_node_types: int
-    pruned: bool
 
 
 def build_step_tables(
@@ -104,7 +101,6 @@ def build_step_tables(
         offsets=np.array(offsets, dtype=np.int64),
         cumulative_weights=np.array(cumulative, dtype=np.float64),
         num_node_types=num_node_types,
-        pruned=prune,
     )
 
 

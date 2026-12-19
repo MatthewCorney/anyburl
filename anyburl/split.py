@@ -14,7 +14,6 @@ with it. Mirrored inverse edges are removed at both stages.
 """
 
 from dataclasses import dataclass, replace
-from enum import StrEnum
 
 import torch
 from torch_geometric.data import HeteroData
@@ -22,7 +21,7 @@ from torch_geometric.data import HeteroData
 from ._logging import get_logger
 from .core import EdgeTypeTuple, Triple
 from .exceptions import ConfigurationError, GraphSchemaError
-from .graph import mirrored_edge_type
+from .split_config import InverseEdgeHandling, SplitConfig
 
 __all__ = [
     "InverseEdgeHandling",
@@ -35,12 +34,6 @@ __all__ = [
 
 logger = get_logger(__name__)
 
-DEFAULT_TEST_FRACTION: float = 0.1
-"""Share of target edges held out when none is given."""
-
-DEFAULT_SPLIT_SEED: int = 42
-"""Random seed used to choose held-out edges when none is given."""
-
 EDGE_INDEX_KEY: str = "edge_index"
 """The one edge-parallel attribute this module knows how to filter."""
 
@@ -49,85 +42,6 @@ DEFAULT_VALIDATION_FRACTION: float = 0.1
 
 VALIDATION_SEED_OFFSET: int = 1
 """Added to the split seed so validation edges are drawn independently."""
-
-
-class InverseEdgeHandling(StrEnum):
-    """What to do with the mirrored inverse of the target edge type.
-
-    Attributes
-    ----------
-    REMOVE_MIRRORED : str
-        Also remove the inverse edges that mirror a held-out edge. The
-        inverse is ``SplitConfig.resolve_inverse()``; removal is a no-op when
-        the graph has no such edge type.
-    KEEP : str
-        Leave the reverse edge type untouched, asserting that it does not
-        mirror the target relation.
-    """
-
-    REMOVE_MIRRORED = "remove_mirrored"
-    KEEP = "keep"
-
-
-@dataclass(frozen=True, slots=True)
-class SplitConfig:
-    """Configuration for holding out target-relation edges.
-
-    Parameters
-    ----------
-    target_edge_type : EdgeTypeTuple
-        The ``(src_type, relation, dst_type)`` edges to split.
-    test_fraction : float
-        Share of those edges to hold out, in ``(0.0, 1.0)``.
-    seed : int
-        Random seed selecting which edges are held out.
-    inverse_handling : InverseEdgeHandling
-        Whether to also remove the mirrored reverse edges.
-    inverse_edge_type : EdgeTypeTuple | None
-        The edge type that mirrors the target. ``None`` means
-        ``(dst_type, relation, src_type)``. Datasets whose inverse uses a
-        different relation name must name it here, or nothing is removed.
-
-    Raises
-    ------
-    ConfigurationError
-        If ``test_fraction`` is not strictly between 0 and 1, or an explicit
-        ``inverse_edge_type`` is combined with ``InverseEdgeHandling.KEEP``.
-    """
-
-    target_edge_type: EdgeTypeTuple
-    test_fraction: float = DEFAULT_TEST_FRACTION
-    seed: int = DEFAULT_SPLIT_SEED
-    inverse_handling: InverseEdgeHandling = InverseEdgeHandling.REMOVE_MIRRORED
-    inverse_edge_type: EdgeTypeTuple | None = None
-
-    def __post_init__(self) -> None:
-        """Validate configuration values."""
-        if not 0.0 < self.test_fraction < 1.0:
-            raise ConfigurationError(
-                f"test_fraction must be in (0.0, 1.0), got {self.test_fraction}"
-            )
-        if (
-            self.inverse_edge_type is not None
-            and self.inverse_handling is InverseEdgeHandling.KEEP
-        ):
-            raise ConfigurationError(
-                "inverse_edge_type names an edge type to remove, but "
-                "inverse_handling is KEEP; these contradict each other"
-            )
-
-    def resolve_inverse(self) -> EdgeTypeTuple:
-        """Return the edge type treated as the target's inverse.
-
-        Returns
-        -------
-        EdgeTypeTuple
-            The explicit ``inverse_edge_type`` when set, otherwise the
-            name-mirrored edge type.
-        """
-        if self.inverse_edge_type is not None:
-            return self.inverse_edge_type
-        return mirrored_edge_type(self.target_edge_type)
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,12 +123,7 @@ def split_target_edges(data: HeteroData, config: SplitConfig) -> TripleSplit:
 
     edge_index = data[target].edge_index
     num_edges = int(edge_index.size(1))
-    num_test = int(num_edges * config.test_fraction)
-    if num_test < 1 or num_test >= num_edges:
-        raise ConfigurationError(
-            f"test_fraction {config.test_fraction} holds out {num_test} of "
-            f"{num_edges} edges; choose a fraction leaving both splits non-empty"
-        )
+    num_test = _count_held_out(num_edges, config.test_fraction)
 
     generator = torch.Generator().manual_seed(config.seed)
     permutation = torch.randperm(num_edges, generator=generator)
@@ -235,6 +144,17 @@ def split_target_edges(data: HeteroData, config: SplitConfig) -> TripleSplit:
     return TripleSplit(
         train_data=train_data, test_triples=_as_triples(target, test_edges)
     )
+
+
+def _count_held_out(num_edges: int, test_fraction: float) -> int:
+    """Return how many of ``num_edges`` to hold out, leaving both splits non-empty."""
+    num_test = int(num_edges * test_fraction)
+    if num_test < 1 or num_test >= num_edges:
+        raise ConfigurationError(
+            f"test_fraction {test_fraction} holds out {num_test} of "
+            f"{num_edges} edges; choose a fraction leaving both splits non-empty"
+        )
+    return num_test
 
 
 def _as_triples(edge_type: EdgeTypeTuple, edges: torch.Tensor) -> tuple[Triple, ...]:

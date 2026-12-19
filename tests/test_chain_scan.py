@@ -494,3 +494,13 @@ class TestDistinctEntityPaths:
 
         expected = [counter.from_source(chain, row)[0].numel() for row in rows]
         assert predictions.tolist() == expected
+
+
+class TestCsrTables:
+    def test_csr_of_matches_the_graph_csr(self, evaluator_graph: HeteroGraph) -> None:
+        tables = build_csr_tables(evaluator_graph)
+        for edge_type in evaluator_graph.edge_types:
+            crow, col = tables.csr_of(edge_type)
+            index = evaluator_graph.csr_index(edge_type)
+            assert crow.tolist() == index.crow_indices.tolist()
+            assert col.tolist() == index.col_indices.tolist()

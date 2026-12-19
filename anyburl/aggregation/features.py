@@ -23,6 +23,7 @@ __all__ = [
     "QueryFeaturizer",
     "build_features",
     "column_of",
+    "select_degrees",
 ]
 
 LOG_SCORE_FLOOR: float = 1e-6

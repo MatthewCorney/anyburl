@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
+__all__ = ["score_sorted_rows", "table_reached"]
+
 
 @njit(cache=True, nogil=True)
 def table_reached(

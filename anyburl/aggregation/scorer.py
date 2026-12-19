@@ -9,7 +9,7 @@ from ..core import QueryDirection
 from ..exceptions import ConfigurationError
 from .features import QueryFeaturizer
 from .model import Aggregator
-from .training import CandidateScope
+from .queries import CandidateScope
 
 __all__ = ["UNREACHED_MARGIN", "AggregatedScorer"]
 

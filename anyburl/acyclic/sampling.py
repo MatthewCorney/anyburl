@@ -4,8 +4,8 @@ from collections.abc import Iterator
 from enum import StrEnum
 
 import numpy as np
-from numpy.typing import NDArray
 
+from ..chain import forward_csr_tables
 from ..core import EdgeTypeTuple, Triple
 from ..graph import HeteroGraph, mirrored_edge_type
 from .generalization import AcyclicStep, WalkAnchor
@@ -70,8 +70,6 @@ class AcyclicStepSampler:
     def __init__(self, graph: HeteroGraph, seed: int) -> None:
         self._graph = graph
         self._rng = np.random.default_rng(seed)
-        self._row_ptrs: dict[EdgeTypeTuple, NDArray[np.int64]] = {}
-        self._targets: dict[EdgeTypeTuple, NDArray[np.int64]] = {}
 
     def sample(self, triple: Triple, samples_per_end: int) -> list[AcyclicStep]:
         """Return distinct steps sampled from both endpoints of ``triple``.
@@ -115,10 +113,10 @@ class AcyclicStepSampler:
         else:
             entity, node_type = triple.tail_id, triple.tail_type
         edge_types = self._graph.outgoing_edge_types(node_type)
-        starts = np.array([self._row_ptr(et)[entity] for et in edge_types])
-        degrees = (
-            np.array([self._row_ptr(et)[entity + 1] for et in edge_types]) - starts
-        )
+        tables = forward_csr_tables(self._graph)
+        blocks = [tables.csr_of(edge_type) for edge_type in edge_types]
+        starts = np.array([crow[entity] for crow, _ in blocks])
+        degrees = np.array([crow[entity + 1] for crow, _ in blocks]) - starts
         total = int(degrees.sum())
         if total == 0:
             return []
@@ -129,29 +127,12 @@ class AcyclicStepSampler:
         return [
             (
                 edge_types[position],
-                int(
-                    self._targets_of(edge_types[position])[
-                        starts[position] + draw - offsets[position]
-                    ]
-                ),
+                int(blocks[position][1][starts[position] + draw - offsets[position]]),
             )
             for draw, position in zip(
                 draws.tolist(), type_positions.tolist(), strict=True
             )
         ]
-
-    def _row_ptr(self, edge_type: EdgeTypeTuple) -> NDArray[np.int64]:
-        """Return the cached CSR row pointer of ``edge_type``."""
-        if edge_type not in self._row_ptrs:
-            index = self._graph.csr_index(edge_type)
-            self._row_ptrs[edge_type] = index.crow_indices.numpy().astype(np.int64)
-            self._targets[edge_type] = index.col_indices.numpy().astype(np.int64)
-        return self._row_ptrs[edge_type]
-
-    def _targets_of(self, edge_type: EdgeTypeTuple) -> NDArray[np.int64]:
-        """Return the cached CSR column indices of ``edge_type``."""
-        self._row_ptr(edge_type)
-        return self._targets[edge_type]
 
 
 def _is_own_edge(

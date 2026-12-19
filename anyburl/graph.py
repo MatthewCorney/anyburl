@@ -125,45 +125,32 @@ class HeteroGraph:
         if not edge_types:
             raise GraphSchemaError("HeteroData has no edge types")
 
-        self._node_counts: dict[str, int] = {}
-        for node_type in data.node_types:
-            self._node_counts[node_type] = int(data[node_type].num_nodes)
-
-        self._edge_indices: dict[EdgeTypeTuple, Tensor] = {}
-        self._edge_counts: dict[EdgeTypeTuple, int] = {}
-        self._csr_index: dict[EdgeTypeTuple, CsrIndex] = {}
-
-        has_edges = False
-        for et in edge_types:
-            src_type, _, dst_type = et
-            edge_index: Tensor = data[et].edge_index
-            num_edges = edge_index.size(1)
-            self._edge_indices[et] = edge_index
-            self._edge_counts[et] = num_edges
-            if num_edges == 0:
-                continue
-            has_edges = True
-            num_src = self._node_counts[src_type]
-            num_dst = self._node_counts[dst_type]
-            with suppress_sparse_csr_warning():
-                csr = to_torch_csr_tensor(edge_index, size=(num_src, num_dst))
-            self._csr_index[et] = CsrIndex(
-                crow_indices=csr.crow_indices(),
-                col_indices=csr.col_indices(),
-                num_src=num_src,
-                num_dst=num_dst,
-            )
-
-        if not has_edges:
+        self._node_counts: dict[str, int] = {
+            node_type: int(data[node_type].num_nodes) for node_type in data.node_types
+        }
+        self._edge_indices: dict[EdgeTypeTuple, Tensor] = {
+            edge_type: data[edge_type].edge_index for edge_type in edge_types
+        }
+        self._edge_counts: dict[EdgeTypeTuple, int] = {
+            edge_type: edge_index.size(1)
+            for edge_type, edge_index in self._edge_indices.items()
+        }
+        self._csr_index: dict[EdgeTypeTuple, CsrIndex] = {
+            edge_type: self._build_csr_index(edge_type, edge_index)
+            for edge_type, edge_index in self._edge_indices.items()
+            if self._edge_counts[edge_type] > 0
+        }
+        if not self._csr_index:
             raise GraphSchemaError("All edge types have empty edge indices")
 
-        self._outgoing_edge_types: dict[str, tuple[EdgeTypeTuple, ...]] = {}
-        for node_type in data.node_types:
-            matching = tuple(
-                et for et in edge_types if et[0] == node_type and et in self._csr_index
+        self._outgoing_edge_types: dict[str, tuple[EdgeTypeTuple, ...]] = {
+            node_type: tuple(
+                edge_type
+                for edge_type in edge_types
+                if edge_type[0] == node_type and edge_type in self._csr_index
             )
-            self._outgoing_edge_types[node_type] = matching
-
+            for node_type in data.node_types
+        }
         self._derived: dict[Callable[[HeteroGraph], object], object] = {}
 
         logger.debug(
@@ -171,6 +158,22 @@ class HeteroGraph:
             len(self._node_counts),
             len(self._csr_index),
             sum(self._edge_counts.values()),
+        )
+
+    def _build_csr_index(
+        self, edge_type: EdgeTypeTuple, edge_index: Tensor
+    ) -> CsrIndex:
+        """Convert one edge type's ``[2, N]`` edge index to CSR."""
+        src_type, _, dst_type = edge_type
+        num_src = self._node_counts[src_type]
+        num_dst = self._node_counts[dst_type]
+        with suppress_sparse_csr_warning():
+            csr = to_torch_csr_tensor(edge_index, size=(num_src, num_dst))
+        return CsrIndex(
+            crow_indices=csr.crow_indices(),
+            col_indices=csr.col_indices(),
+            num_src=num_src,
+            num_dst=num_dst,
         )
 
     def cached[T](self, build: Callable[["HeteroGraph"], T]) -> T:
@@ -265,10 +268,10 @@ class HeteroGraph:
         GraphSchemaError
             If ``node_type`` is unknown.
         """
-        result = self._outgoing_edge_types.get(node_type)
-        if result is None:
+        outgoing = self._outgoing_edge_types.get(node_type)
+        if outgoing is None:
             raise GraphSchemaError(f"Unknown node type: {node_type!r}")
-        return result
+        return outgoing
 
     def edge_index(self, edge_type: EdgeTypeTuple) -> Tensor:
         """Return the raw ``[2, N]`` edge index tensor.
@@ -288,10 +291,10 @@ class HeteroGraph:
         GraphSchemaError
             If ``edge_type`` is unknown.
         """
-        ei = self._edge_indices.get(edge_type)
-        if ei is None:
+        edge_index = self._edge_indices.get(edge_type)
+        if edge_index is None:
             raise GraphSchemaError(f"Unknown edge type: {edge_type!r}")
-        return ei
+        return edge_index
 
     @property
     def node_types(self) -> tuple[str, ...]:
@@ -321,11 +324,11 @@ class HeteroGraph:
         GraphSchemaError
             If ``edge_type`` is unknown or has no edges.
         """
-        idx = self._csr_index.get(edge_type)
-        if idx is None:
+        index = self._csr_index.get(edge_type)
+        if index is None:
             if edge_type in self._edge_counts:
                 raise GraphSchemaError(
                     f"Edge type {edge_type!r} exists but has no edges"
                 )
             raise GraphSchemaError(f"Unknown edge type: {edge_type!r}")
-        return idx
+        return index

@@ -8,7 +8,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .._logging import get_logger, progress
-from ..acyclic.evaluation import AcyclicIndex, evaluate_acyclic
+
+# Submodules, not the package: loading anyburl.acyclic imports this module.
+from ..acyclic.evaluation import evaluate_acyclic
+from ..acyclic.index import AcyclicIndex
 from ..chain import ChainScanner
 from ..core import BodyChain, EdgeTypeTuple
 from ..exceptions import GraphSchemaError
@@ -21,8 +24,8 @@ from ..rule import (
     RuleMetrics,
     RuleType,
     TermKind,
+    metrics_from_counts,
 )
-from ..rule.quality import metrics_from_counts
 from .coverage_warning import HeadCoverageWarning
 from .rule_set import RuleSet
 
@@ -148,22 +151,21 @@ class RuleEvaluator:
             if rule not in metrics_by_rule:
                 metrics_by_rule[rule] = self.evaluate(rule)
 
-        self._evaluate_ac1_groups(ac1_rules, metrics_by_rule)
+        metrics_by_rule.update(self._evaluate_ac1_groups(ac1_rules))
         return metrics_by_rule
 
-    def _evaluate_ac1_groups(
-        self,
-        rules: Sequence[Rule],
-        out: dict[Rule, RuleMetrics],
-    ) -> None:
+    def _evaluate_ac1_groups(self, rules: Sequence[Rule]) -> dict[Rule, RuleMetrics]:
         """Group AC1 rules by body chain and grounding side, then evaluate.
 
         Parameters
         ----------
         rules : Sequence[Rule]
             The AC1 rules to evaluate.
-        out : dict[Rule, RuleMetrics]
-            Destination mapping, updated in place.
+
+        Returns
+        -------
+        dict[Rule, RuleMetrics]
+            Metrics keyed by rule.
         """
         groups: dict[tuple[BodyChain, bool], list[Rule]] = defaultdict(list)
         for rule in rules:
@@ -171,20 +173,21 @@ class RuleEvaluator:
                 rule
             )
 
+        metrics_by_rule: dict[Rule, RuleMetrics] = {}
         for (_, is_subject_grounded), group in progress(
             groups.items(), desc="Evaluating AC1 groups"
         ):
-            self._evaluate_ac1_group(
-                group, is_subject_grounded=is_subject_grounded, out=out
+            metrics_by_rule.update(
+                self._evaluate_ac1_group(group, is_subject_grounded=is_subject_grounded)
             )
+        return metrics_by_rule
 
     def _evaluate_ac1_group(
         self,
         rules: list[Rule],
         *,
         is_subject_grounded: bool,
-        out: dict[Rule, RuleMetrics],
-    ) -> None:
+    ) -> dict[Rule, RuleMetrics]:
         """Evaluate one AC1 group sharing a body chain and grounding side.
 
         Every grounded entity in the group is scanned in a single kernel
@@ -196,16 +199,20 @@ class RuleEvaluator:
             Rules in the group (non-empty).
         is_subject_grounded : bool
             Whether the grounded head term is the subject.
-        out : dict[Rule, RuleMetrics]
-            Destination mapping, updated in place.
+
+        Returns
+        -------
+        dict[Rule, RuleMetrics]
+            Metrics keyed by rule.
         """
+        metrics_by_rule: dict[Rule, RuleMetrics] = {}
         pending: dict[EdgeTypeTuple, dict[int, list[Rule]]] = defaultdict(
             lambda: defaultdict(list)
         )
         for rule in rules:
             term = rule.head.subject if is_subject_grounded else rule.head.object_
             if term.entity_id is None:
-                out[rule] = NO_PREDICTIONS
+                metrics_by_rule[rule] = NO_PREDICTIONS
                 continue
             pending[self._edge_type_of(rule.head)][term.entity_id].append(rule)
 
@@ -226,7 +233,8 @@ class RuleEvaluator:
                     total_head_triples,
                 )
                 for rule in by_entity[entity_id]:
-                    out[rule] = metrics
+                    metrics_by_rule[rule] = metrics
+        return metrics_by_rule
 
     def _scan_ac1(
         self,
@@ -258,14 +266,14 @@ class RuleEvaluator:
         grounded from ``person:0``; an object-grounded rule is grounded
         backwards from its constant tail.
         """
-        out: dict[Rule, RuleMetrics] = {}
-        self._evaluate_ac1_group(
-            [rule], is_subject_grounded=_is_subject_grounded(rule), out=out
+        metrics_by_rule = self._evaluate_ac1_group(
+            [rule], is_subject_grounded=_is_subject_grounded(rule)
         )
-        return out[rule]
+        return metrics_by_rule[rule]
 
     def _evaluate_acyclic(self, rule: Rule) -> RuleMetrics:
         """Evaluate an acyclic rule from its single body atom."""
+        # Resolve both atoms only to reject edge types the graph lacks.
         self._edge_type_of(rule.head)
         self._edge_type_of(rule.body[0])
         return evaluate_acyclic(rule, self._acyclic_index, self._graph)

@@ -7,8 +7,7 @@ from typing import assert_never
 import torch
 from torch import Tensor
 
-from ..acyclic.evaluation import AcyclicIndex
-from ..acyclic.scoring import AcyclicScorer, Firings
+from ..acyclic import AcyclicIndex, AcyclicScorer, Firings
 from ..chain import PathCounter, path_counter_for
 from ..core import BodyChain, EdgeTypeTuple, QueryDirection
 from ..exceptions import ConfigurationError

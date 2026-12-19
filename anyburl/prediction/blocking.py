@@ -88,19 +88,7 @@ class LinkIndex:
     def _build(self, query_type: str, candidate_type: str) -> LinkedEntities:
         """Collect edges between the two node types and index them by query entity."""
         graph = self._graph
-        sources: list[Tensor] = []
-        targets: list[Tensor] = []
-        for edge_type in graph.edge_types:
-            if graph.edge_count(edge_type) == 0:
-                continue
-            src_type, _, dst_type = edge_type
-            edges = graph.edge_index(edge_type)
-            if (src_type, dst_type) == (query_type, candidate_type):
-                sources.append(edges[0])
-                targets.append(edges[1])
-            if (dst_type, src_type) == (query_type, candidate_type):
-                sources.append(edges[1])
-                targets.append(edges[0])
+        sources, targets = _linked_endpoints(graph, query_type, candidate_type)
         num_queries = graph.node_count(query_type)
         num_candidates = graph.node_count(candidate_type)
         if not sources:
@@ -166,6 +154,26 @@ class LinkedPairBlocker:
             The wrapped scores, ``BLOCKED_SCORE`` at linked heads.
         """
         return _blocked(self._scorer.score_heads(tail_id), self._heads_of.of(tail_id))
+
+
+def _linked_endpoints(
+    graph: HeteroGraph, query_type: str, candidate_type: str
+) -> tuple[list[Tensor], list[Tensor]]:
+    """Return the query-side and candidate-side ids of every edge between the types."""
+    sources: list[Tensor] = []
+    targets: list[Tensor] = []
+    for edge_type in graph.edge_types:
+        if graph.edge_count(edge_type) == 0:
+            continue
+        src_type, _, dst_type = edge_type
+        edges = graph.edge_index(edge_type)
+        if (src_type, dst_type) == (query_type, candidate_type):
+            sources.append(edges[0])
+            targets.append(edges[1])
+        if (dst_type, src_type) == (query_type, candidate_type):
+            sources.append(edges[1])
+            targets.append(edges[0])
+    return sources, targets
 
 
 def _blocked(scores: Tensor, linked: Tensor) -> Tensor:

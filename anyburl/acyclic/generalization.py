@@ -5,12 +5,17 @@ from enum import StrEnum
 from typing import assert_never
 
 from ..core import EdgeTypeTuple
-from ..rule.model import Atom, Rule, RuleType, Term
+from ..rule import (
+    OBJECT_VARIABLE,
+    SUBJECT_VARIABLE,
+    Atom,
+    Rule,
+    RuleType,
+    Term,
+)
 
 __all__ = ["AcyclicStep", "WalkAnchor", "acyclic_rule", "generalize_acyclic"]
 
-SUBJECT_VARIABLE: str = "X"
-OBJECT_VARIABLE: str = "Y"
 UNBOUND_VARIABLE: str = "A"
 
 

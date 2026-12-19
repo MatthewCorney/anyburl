@@ -4,15 +4,14 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-import numpy as np
 import torch
 from torch import Tensor
 
 from ..core import EdgeTypeTuple
-from ..rule.model import Atom, RuleType
-from ..rule.quality import corrected_confidence
+from ..rule import Atom, RuleType, corrected_confidence
 from ..rule_evaluation import RuleSet
-from .evaluation import AcyclicIndex, acyclic_constant
+from .evaluation import acyclic_constant
+from .index import AcyclicIndex
 
 __all__ = ["AcyclicScorer", "Firings"]
 
@@ -39,7 +38,7 @@ def _concat(parts: Sequence[Firings]) -> Firings:
 
 
 @dataclass(slots=True)
-class _RuleSet:
+class _ConstantRules:
     """Acyclic rules whose head constant sits at the same position."""
 
     open_rules: dict[EdgeTypeTuple, _Targets] = field(
@@ -62,9 +61,9 @@ class _RuleSet:
             self.grounded_rules[edge_type][neighbor].append((constant_id, confidence))
         self.by_constant[constant_id].append((body, confidence))
 
-    def freeze(self) -> "_FrozenRuleSet":
+    def freeze(self) -> "_FrozenConstantRules":
         """Return the rules with their predicted constants as tensors."""
-        return _FrozenRuleSet(
+        return _FrozenConstantRules(
             open_rules={
                 edge_type: _as_firings(targets)
                 for edge_type, targets in self.open_rules.items()
@@ -81,8 +80,8 @@ class _RuleSet:
 
 
 @dataclass(frozen=True, slots=True)
-class _FrozenRuleSet:
-    """A :class:`_RuleSet` ready to fire."""
+class _FrozenConstantRules:
+    """A :class:`_ConstantRules` ready to fire."""
 
     open_rules: dict[EdgeTypeTuple, Firings]
     grounded_rules: dict[EdgeTypeTuple, dict[int, Firings]]
@@ -96,7 +95,7 @@ class _FrozenRuleSet:
             if bool(index.has_outgoing(edge_type)[entity])
         ]
         for edge_type, by_neighbor in self.grounded_rules.items():
-            for neighbor in np.unique(index.targets_from(edge_type, entity)).tolist():
+            for neighbor in index.targets_from(edge_type, entity).tolist():
                 firings = by_neighbor.get(neighbor)
                 if firings is not None:
                     fired.append(firings)
@@ -131,7 +130,7 @@ class AcyclicScorer:
         unseen_negatives: int,
     ) -> None:
         self._index = index
-        object_constant, subject_constant = _RuleSet(), _RuleSet()
+        object_constant, subject_constant = _ConstantRules(), _ConstantRules()
         for rule, metrics in results:
             if rule.rule_type is not RuleType.ACYCLIC:
                 continue
