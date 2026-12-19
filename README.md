@@ -150,21 +150,27 @@ internal.
 | Module | Responsibility |
 |--------|----------------|
 | `core` | Shared domain types: `Triple`, `EdgeTypeTuple`, `BodyChain`, `QueryDirection`, `EntityScorer` |
-| `pipeline` | `AnyBURL` and `AnyBURLConfig`: the end-to-end fit / predict / evaluate entry point |
+| `pipeline` | `AnyBURL`: the end-to-end fit / predict / evaluate entry point |
+| `pipeline_config` | `AnyBURLConfig` and its defaults |
+| `parallel` | Learning several target relations at once on worker processes |
 | `graph` | `HeteroGraph` wrapper over PyG `HeteroData`, its derived-index cache, and edge-type helpers |
 | `sampler` | Target triple samplers and `build_triple_sampler` |
 | `walk/` | The Numba random walk engine and the `PathWalker` protocol |
 | `rule/` | Rule representation (`model`), quality metrics (`quality`), quality floors (`config`), path generalization (`generalizer`) |
 | `rule_evaluation/` | `RuleEvaluator`, which scores candidate rules, and the learned `RuleSet` |
-| `acyclic/` | Length-one acyclic rules end to end: sampling, generalization, evaluation and scoring |
+| `acyclic/` | Length-one acyclic rules end to end: sampling, generalization, a shared per-graph adjacency index, evaluation and scoring |
 | `chain/` | Internal engine counting body-chain groundings for evaluation and prediction |
 | `prediction/` | Applying rules: `RuleEvidence`, the fixed-aggregation `RulePredictor`, `MultiRelationPredictor`, `PopularityFallback` for unreached candidates, and `LinkedPairBlocker` for benchmarks that never hold out already-linked pairs |
-| `aggregation/` | The learned aggregator: featurizers, models, training sets and `AggregatedScorer` |
+| `aggregation/` | The learned aggregator: ranking queries, featurizers, models, training sets and `AggregatedScorer` |
 | `anytime` | Budgeted, length-by-length mining loop |
+| `anytime_config`, `anytime_report` | The anytime loop's configuration and its per-length report |
 | `reinforced` | Rule-length schedulers for the anytime loop (reinforced sampling) |
-| `evaluation` | Filtered link prediction metrics (MRR, Hits@K) and per-query ranks |
+| `evaluation` | Filtered link prediction metrics (MRR, Hits@K) and `LinkPredictionEvaluator` |
+| `query_ranking` | Ranking every query of a relation, optionally on several threads, and `EvaluationConfig` |
+| `ranking` | Rank of a true answer under each `TieHandling` |
 | `baselines` | Reference scorers for calibrating link prediction results |
 | `split` | Train/validation/test splitting of a target relation |
+| `split_config` | `SplitConfig` and `InverseEdgeHandling` |
 | `stratification` | Breaking ranks down by target degree |
 | `exceptions` | `AnyBURLError` hierarchy |
 

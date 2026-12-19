@@ -29,8 +29,10 @@ if TYPE_CHECKING:
 __all__ = [
     "CsrDirection",
     "CsrTables",
+    "block_offsets",
     "build_csr_tables",
     "chain_level_types",
+    "concat_blocks",
     "forward_csr_tables",
     "reverse_csr_tables",
 ]
@@ -71,8 +73,6 @@ class CsrTables:
         ``num_edge_types + 1``.
     col_offsets : NDArray[np.int64]
         Start of each edge type's block within ``col_all``, same length.
-    num_src_nodes : NDArray[np.int64]
-        Source node count per edge type.
     num_dst_nodes : NDArray[np.int64]
         Destination node count per edge type.
     edge_type_to_id : dict[EdgeTypeTuple, int]
@@ -83,7 +83,6 @@ class CsrTables:
     col_all: NDArray[np.int64]
     crow_offsets: NDArray[np.int64]
     col_offsets: NDArray[np.int64]
-    num_src_nodes: NDArray[np.int64]
     num_dst_nodes: NDArray[np.int64]
     edge_type_to_id: dict[EdgeTypeTuple, int]
 
@@ -113,6 +112,28 @@ class CsrTables:
             )
         return np.array([self.edge_type_to_id[et] for et in signature], dtype=np.int64)
 
+    def csr_of(
+        self, edge_type: EdgeTypeTuple
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        """Return one edge type's row offsets and column indices, as views.
+
+        Parameters
+        ----------
+        edge_type : EdgeTypeTuple
+            An edge type held in the tables.
+
+        Returns
+        -------
+        tuple[NDArray[np.int64], NDArray[np.int64]]
+            ``(crow, col)``: row ``r``'s columns are ``col[crow[r] : crow[r + 1]]``.
+        """
+        position = self.edge_type_to_id[edge_type]
+        crow = self.crow_all[
+            self.crow_offsets[position] : self.crow_offsets[position + 1]
+        ]
+        col = self.col_all[self.col_offsets[position] : self.col_offsets[position + 1]]
+        return crow, col
+
 
 def build_csr_tables(
     graph: HeteroGraph,
@@ -139,7 +160,6 @@ def build_csr_tables(
 
     crow_blocks: list[NDArray[np.int64]] = []
     col_blocks: list[NDArray[np.int64]] = []
-    num_src: list[int] = []
     num_dst: list[int] = []
     edge_types: list[EdgeTypeTuple] = []
     for edge_type in stored:
@@ -156,15 +176,13 @@ def build_csr_tables(
             edge_types.append(mirrored_edge_type(edge_type))
         crow_blocks.append(crow)
         col_blocks.append(col)
-        num_src.append(rows)
         num_dst.append(cols)
 
     return CsrTables(
-        crow_all=_concat(crow_blocks),
-        col_all=_concat(col_blocks),
-        crow_offsets=_block_offsets(crow_blocks),
-        col_offsets=_block_offsets(col_blocks),
-        num_src_nodes=np.array(num_src, dtype=np.int64),
+        crow_all=concat_blocks(crow_blocks),
+        col_all=concat_blocks(col_blocks),
+        crow_offsets=block_offsets(crow_blocks),
+        col_offsets=block_offsets(col_blocks),
         num_dst_nodes=np.array(num_dst, dtype=np.int64),
         edge_type_to_id={et: i for i, et in enumerate(edge_types)},
     )
@@ -208,7 +226,7 @@ def _as_int64(tensor: object) -> NDArray[np.int64]:
     return array
 
 
-def _block_offsets(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
+def block_offsets(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
     """Return the start offset of each block in a concatenation."""
     offsets = np.zeros(len(blocks) + 1, dtype=np.int64)
     for i, block in enumerate(blocks):
@@ -216,7 +234,7 @@ def _block_offsets(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
     return offsets
 
 
-def _concat(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
+def concat_blocks(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
     """Concatenate blocks, returning an empty array when there are none."""
     if not blocks:
         return np.zeros(0, dtype=np.int64)

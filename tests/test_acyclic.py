@@ -5,6 +5,7 @@ import torch
 from torch_geometric.data import HeteroData
 
 from anyburl.acyclic import (
+    AcyclicIndex,
     AcyclicStep,
     AcyclicStepSampler,
     AcyclicTriples,
@@ -238,3 +239,22 @@ class TestPipelineAcyclic:
     def test_negative_samples_raise(self) -> None:
         with pytest.raises(ConfigurationError, match="acyclic_samples_per_end"):
             AnyBURLConfig(acyclic_samples_per_end=-1)
+
+
+class TestAcyclicIndex:
+    def test_neighbours_are_distinct_and_ascending(self) -> None:
+        data = HeteroData()
+        data["person"].num_nodes = 3
+        data["city"].num_nodes = 3
+        data["person", "visits", "city"].edge_index = torch.tensor(
+            [[0, 0, 0, 2, 2], [2, 0, 2, 1, 1]], dtype=torch.long
+        )
+        graph = HeteroGraph(data)
+        edge_type = ("person", "visits", "city")
+        index = graph.cached(AcyclicIndex)
+
+        assert index.targets_from(edge_type, 0).tolist() == [0, 2]
+        assert index.targets_from(edge_type, 1).tolist() == []
+        assert index.sources_into(edge_type, 1).tolist() == [2]
+        assert index.has_outgoing(edge_type).tolist() == [True, False, True]
+        assert graph.cached(AcyclicIndex) is index

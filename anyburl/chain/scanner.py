@@ -80,7 +80,7 @@ class ChainScanner:
             self._reversed(signature),
             mirrored_edge_type(head_edge_type),
             rows,
-            self._reverse(),
+            reverse_csr_tables(self._graph),
         )
 
     def scan_all_rows(
@@ -131,10 +131,6 @@ class ChainScanner:
             relation already connects.
         """
         return self._scan(signature, head_edge_type, rows, self._tables)
-
-    def _reverse(self) -> CsrTables:
-        """Return the reverse tables, building them on first use."""
-        return reverse_csr_tables(self._graph)
 
     @staticmethod
     def _reversed(

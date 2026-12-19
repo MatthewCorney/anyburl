@@ -1,7 +1,6 @@
 """End-to-end AnyBURL pipeline: sample, walk, generalize, evaluate."""
 
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Sequence
 from typing import Self, assert_never
 
 from torch_geometric.data import HeteroData
@@ -13,8 +12,8 @@ from .acyclic import (
     AcyclicTriples,
     every_triple,
     generalize_acyclic,
+    learn_acyclic_rules,
 )
-from .acyclic.batch import learn_acyclic_rules
 from .aggregation import AggregatedScorer, AggregationSetup, fit_aggregated_scorer
 from .anytime import (
     AnytimeConfig,
@@ -22,181 +21,25 @@ from .anytime import (
     AnytimeReport,
     MiningStages,
 )
-from .core import DEFAULT_RANDOM_SEED, EdgeTypeTuple, PathKind, Triple
+from .core import EdgeTypeTuple, Triple
 from .evaluation import (
     EvaluationConfig,
     LinkPredictionMetrics,
     rank_queries_by_edge_type,
     summarize_ranks,
 )
-from .exceptions import ConfigurationError, NotFittedError
+from .exceptions import NotFittedError
 from .graph import HeteroGraph
+from .pipeline_config import NO_ACYCLIC_SAMPLES, AnyBURLConfig
 from .prediction import MultiRelationPredictor, Prediction, PredictionConfig
-from .rule import (
-    DEFAULT_MIN_CONFIDENCE,
-    DEFAULT_MIN_HEAD_COVERAGE,
-    DEFAULT_MIN_SUPPORT,
-    PathStep,
-    Rule,
-    RuleConfig,
-    RuleGeneralizer,
-    RuleThresholds,
-    RuleType,
-)
+from .rule import PathStep, Rule
 from .rule_evaluation import RuleEvaluator, RuleSet
-from .sampler import SamplerConfig, SamplingStrategy, build_triple_sampler
-from .walk import (
-    EdgeWeighting,
-    NumbaWalkEngine,
-    PathWalker,
-    TargetEdgeUse,
-    WalkConfig,
-    WalkEnding,
-    WalkStrategy,
-)
-from .walk.base import DEFAULT_MIN_WALK_LENGTH
+from .sampler import build_triple_sampler
+from .walk import NumbaWalkEngine, PathWalker
 
 __all__ = ["AnyBURL", "AnyBURLConfig"]
 
 logger = get_logger(__name__)
-
-DEFAULT_PIPELINE_SAMPLE_SIZE: int = 2000
-DEFAULT_PIPELINE_MAX_WALK_LENGTH: int = 4
-DEFAULT_PIPELINE_MAX_WALK_ATTEMPTS: int = 700
-DEFAULT_MAX_AC1_LENGTH: int = 1
-NO_ACYCLIC_SAMPLES: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class AnyBURLConfig:
-    """Configuration for the AnyBURL pipeline.
-
-    Parameters
-    ----------
-    sample_size : int
-        Number of triples to sample per iteration.
-    sampling_strategy : SamplingStrategy
-        How to weight triple selection.
-    target_edge_type : EdgeTypeTuple | None
-        When set, only sample triples from this edge type.
-    max_walk_length : int
-        Maximum number of steps per random walk.
-    min_walk_length : int
-        Minimum number of steps for a valid walk.
-    max_walk_attempts : int
-        Maximum walk attempts per triple before giving up.
-    walk_strategy : WalkStrategy
-        Which edge types are candidates at each walk step.
-    edge_weighting : EdgeWeighting
-        How candidate edge types are weighted at each walk step.
-    walk_ending : WalkEnding
-        How each walk arrives at the sampled triple's tail.
-    target_edge_use : TargetEdgeUse
-        Whether walks may traverse the sampled triple's own edge.
-    inverse_edge_types : tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...]
-        ``(edge_type, inverse)`` pairs naming each edge type's reversed
-        copy, so excluding a target edge also excludes its reversed copy.
-    min_support : int
-        Minimum support threshold for rule filtering.
-    min_confidence : float
-        Minimum confidence threshold for rule filtering.
-    min_head_coverage : float
-        Minimum head coverage threshold for rule filtering.
-    per_type_thresholds : Mapping[RuleType, RuleThresholds]
-        Floors replacing the defaults for the named rule types.
-    evaluation_paths : PathKind
-        Which body paths count when measuring rule confidence: every path,
-        or only distinct-entity paths (object identity).
-    max_ac1_length : int | None
-        Longest AC1 rule body learned from walks, in atoms; ``None`` learns
-        AC1 rules of every walk length. Longer AC1 bodies hold for almost
-        any entity, so they mostly add noise.
-    acyclic_samples_per_end : int
-        One-step walks drawn from each endpoint of every sampled triple and
-        generalized into acyclic rules. Zero learns no acyclic rules.
-    acyclic_triples : AcyclicTriples
-        Whether the one-step walks start from the walk-sampled triples or
-        from every triple of the target edge type(s).
-    seed : int
-        Random seed for reproducibility.
-
-    Raises
-    ------
-    ConfigurationError
-        If ``acyclic_samples_per_end`` is negative or ``max_ac1_length``
-        is less than one.
-    """
-
-    sample_size: int = DEFAULT_PIPELINE_SAMPLE_SIZE
-    sampling_strategy: SamplingStrategy = SamplingStrategy.UNIFORM
-    target_edge_type: EdgeTypeTuple | None = None
-
-    max_walk_length: int = DEFAULT_PIPELINE_MAX_WALK_LENGTH
-    min_walk_length: int = DEFAULT_MIN_WALK_LENGTH
-    max_walk_attempts: int = DEFAULT_PIPELINE_MAX_WALK_ATTEMPTS
-    walk_strategy: WalkStrategy = WalkStrategy.UNIFORM
-    edge_weighting: EdgeWeighting = EdgeWeighting.UNIFORM
-    walk_ending: WalkEnding = WalkEnding.REACH_TAIL
-    target_edge_use: TargetEdgeUse = TargetEdgeUse.ALLOWED
-    inverse_edge_types: tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...] = ()
-
-    min_support: int = DEFAULT_MIN_SUPPORT
-    min_confidence: float = DEFAULT_MIN_CONFIDENCE
-    min_head_coverage: float = DEFAULT_MIN_HEAD_COVERAGE
-    per_type_thresholds: Mapping[RuleType, RuleThresholds] = field(default_factory=dict)
-    evaluation_paths: PathKind = PathKind.ALL
-
-    max_ac1_length: int | None = DEFAULT_MAX_AC1_LENGTH
-    acyclic_samples_per_end: int = NO_ACYCLIC_SAMPLES
-    acyclic_triples: AcyclicTriples = AcyclicTriples.WALK_SAMPLE
-
-    seed: int = DEFAULT_RANDOM_SEED
-
-    def __post_init__(self) -> None:
-        """Validate configuration values."""
-        if self.acyclic_samples_per_end < 0:
-            raise ConfigurationError(
-                "acyclic_samples_per_end must be non-negative, "
-                f"got {self.acyclic_samples_per_end}"
-            )
-        self.generalizer()
-
-    def generalizer(self) -> RuleGeneralizer:
-        """Return the generalizer that turns walk paths into rules."""
-        return RuleGeneralizer(max_ac1_length=self.max_ac1_length)
-
-    def sampler_config(self, *, seed_offset: int = 0) -> SamplerConfig:
-        """Return the sampler configuration, seeded with ``seed + seed_offset``."""
-        return SamplerConfig(
-            sample_size=self.sample_size,
-            strategy=self.sampling_strategy,
-            seed=self.seed + seed_offset,
-            target_edge_type=self.target_edge_type,
-        )
-
-    def walk_config(self, *, min_length: int, max_length: int) -> WalkConfig:
-        """Return the walk configuration for the given length bounds."""
-        return WalkConfig(
-            max_length=max_length,
-            min_length=min_length,
-            max_attempts=self.max_walk_attempts,
-            strategy=self.walk_strategy,
-            edge_weighting=self.edge_weighting,
-            seed=self.seed,
-            ending=self.walk_ending,
-            target_edge_use=self.target_edge_use,
-            inverse_edge_types=self.inverse_edge_types,
-        )
-
-    def rule_config(self) -> RuleConfig:
-        """Return the rule quality configuration."""
-        return RuleConfig(
-            min_support=self.min_support,
-            min_confidence=self.min_confidence,
-            min_head_coverage=self.min_head_coverage,
-            per_type=self.per_type_thresholds,
-            evaluation_paths=self.evaluation_paths,
-        )
 
 
 class AnyBURL:

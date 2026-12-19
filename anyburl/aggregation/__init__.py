@@ -9,19 +9,17 @@ from .features import (
 )
 from .fitting import AggregationSetup, FeaturizerKind, fit_aggregated_scorer
 from .model import Aggregator, AggregatorConfig, LinearAggregator
-from .residual import JointFeaturizer, ResidualAggregator
-from .scorer import AggregatedScorer
-from .shared import SharedFeature, SharedFeaturizer, build_shared_features
-from .training import (
+from .queries import (
     CandidateSampling,
     CandidateScope,
     KnownAnswers,
     RankingQuery,
-    TrainingSet,
-    build_training_set,
-    concat_training_sets,
     ranking_queries,
 )
+from .residual import JointFeaturizer, ResidualAggregator
+from .scorer import AggregatedScorer
+from .shared import SharedFeature, SharedFeaturizer, build_shared_features
+from .training import TrainingSet, build_training_set, concat_training_sets
 
 __all__ = [
     "AggregatedScorer",

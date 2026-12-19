@@ -331,24 +331,10 @@ class WeightedTripleSampler(BaseTripleSampler):
             minlength=num_types,
         )
 
-        local_indices_by_type: list[Tensor] = []
-
-        for type_idx in range(num_types):
-            count = int(type_counts[type_idx].item())
-            if count == 0:
-                local_indices_by_type.append(torch.empty(0, dtype=torch.long))
-                continue
-
-            edge_count = int(self._edge_counts[type_idx].item())
-
-            local_indices_by_type.append(
-                torch.randint(
-                    0,
-                    edge_count,
-                    (count,),
-                    generator=self._generator,
-                )
-            )
+        local_indices_by_type = [
+            self._draw_local_indices(type_idx, int(type_counts[type_idx].item()))
+            for type_idx in range(num_types)
+        ]
 
         consumed = [0] * num_types
         triples: list[Triple] = []
@@ -366,6 +352,13 @@ class WeightedTripleSampler(BaseTripleSampler):
 
         logger.debug("Sampled %d triples via weighted strategy", len(triples))
         return triples
+
+    def _draw_local_indices(self, type_idx: int, count: int) -> Tensor:
+        """Draw ``count`` edge positions uniformly within one edge type."""
+        if count == 0:
+            return torch.empty(0, dtype=torch.long)
+        edge_count = int(self._edge_counts[type_idx].item())
+        return torch.randint(0, edge_count, (count,), generator=self._generator)
 
 
 def build_triple_sampler(

@@ -18,12 +18,11 @@ from numpy.typing import NDArray
 from ..chain import CsrDirection
 from ..core import EdgeTypeTuple
 from ..graph import HeteroGraph
-from ..rule import Rule, RuleConfig, RuleMetrics, RuleType
-from ..rule.quality import metrics_from_counts
-from ..rule_evaluation import RuleSet
-from ..rule_evaluation.coverage_warning import HeadCoverageWarning
+from ..rule import Rule, RuleConfig, RuleMetrics, RuleType, metrics_from_counts
+from ..rule_evaluation import HeadCoverageWarning, RuleSet
 from ._kernel import OPEN_BODY, count_acyclic
 from .generalization import AcyclicStep, WalkAnchor, acyclic_rule
+from .index import AcyclicIndex, DistinctNeighbours
 
 __all__ = ["learn_acyclic_rules"]
 
@@ -140,14 +139,14 @@ def _count(
     rows = candidates.rows
     predictions = np.zeros(rows.shape[0], dtype=np.int64)
     support = np.zeros(rows.shape[0], dtype=np.int64)
-    tables = _Tables(graph)
+    index = graph.cached(AcyclicIndex)
     for target, anchor, body in np.unique(rows[:, [0, 1, 3]], axis=0).tolist():
         members = np.flatnonzero(
             (rows[:, 0] == target) & (rows[:, 1] == anchor) & (rows[:, 3] == body)
         )
-        known = tables.known(candidates.edge_types[target], ANCHOR_CODES[anchor])
+        known = _known(index, candidates.edge_types[target], ANCHOR_CODES[anchor])
         body_edge_type = candidates.edge_types[body]
-        reaching = tables.sources_into(body_edge_type)
+        reaching = index.neighbours(body_edge_type, CsrDirection.REVERSE)
         group_predictions = np.zeros(members.size, dtype=np.int64)
         group_support = np.zeros(members.size, dtype=np.int64)
         count_acyclic(
@@ -155,7 +154,7 @@ def _count(
             known.entities,
             reaching.ptr,
             reaching.entities,
-            _has_outgoing(graph, body_edge_type),
+            index.has_outgoing(body_edge_type),
             np.ascontiguousarray(rows[members, 2]),
             np.ascontiguousarray(rows[members, 4]),
             group_predictions,
@@ -166,84 +165,21 @@ def _count(
     return predictions, support
 
 
-@dataclass(frozen=True, slots=True)
-class _DistinctNeighbours:
-    """Each entity's distinct neighbours along one edge direction, ascending."""
+def _known(
+    index: AcyclicIndex, target: EdgeTypeTuple, anchor: WalkAnchor
+) -> DistinctNeighbours:
+    """Return, per head constant, the entities the target relation links it to.
 
-    ptr: NDArray[np.int64]
-    entities: NDArray[np.int64]
-
-    @classmethod
-    def build(
-        cls, keys: NDArray[np.int64], neighbours: NDArray[np.int64], num_keys: int
-    ) -> "_DistinctNeighbours":
-        """Index ``neighbours`` by ``keys``, dropping repeated pairs."""
-        order = np.lexsort((neighbours, keys))
-        keys, neighbours = keys[order], neighbours[order]
-        is_new = np.ones(keys.size, dtype=bool)
-        is_new[1:] = (keys[1:] != keys[:-1]) | (neighbours[1:] != neighbours[:-1])
-        keys, neighbours = keys[is_new], neighbours[is_new]
-        ptr = np.zeros(num_keys + 1, dtype=np.int64)
-        np.cumsum(np.bincount(keys, minlength=num_keys), out=ptr[1:])
-        return cls(ptr=ptr, entities=neighbours)
-
-
-class _Tables:
-    """Builds each edge type's distinct-neighbour tables once."""
-
-    def __init__(self, graph: HeteroGraph) -> None:
-        self._graph = graph
-        self._built: dict[tuple[EdgeTypeTuple, CsrDirection], _DistinctNeighbours] = {}
-
-    def known(self, target: EdgeTypeTuple, anchor: WalkAnchor) -> _DistinctNeighbours:
-        """Return, per head constant, the entities the target relation links it to.
-
-        A head-anchored rule's constant is the target's tail, linked from
-        the sources reaching it; a tail-anchored rule's constant is its head.
-        """
-        match anchor:
-            case WalkAnchor.HEAD:
-                return self.sources_into(target)
-            case WalkAnchor.TAIL:
-                return self._table(target, CsrDirection.FORWARD)
-            case _ as unreachable:
-                assert_never(unreachable)
-
-    def sources_into(self, edge_type: EdgeTypeTuple) -> _DistinctNeighbours:
-        """Return each target entity's distinct sources by ``edge_type``."""
-        return self._table(edge_type, CsrDirection.REVERSE)
-
-    def _table(
-        self, edge_type: EdgeTypeTuple, direction: CsrDirection
-    ) -> _DistinctNeighbours:
-        """Return the table keyed by sources (``FORWARD``) or targets (``REVERSE``)."""
-        key = (edge_type, direction)
-        table = self._built.get(key)
-        if table is None:
-            sources, targets = (
-                t.numpy().astype(np.int64) for t in self._graph.edge_index(edge_type)
-            )
-            src_type, _, dst_type = edge_type
-            match direction:
-                case CsrDirection.REVERSE:
-                    num_keys = self._graph.node_count(dst_type)
-                    table = _DistinctNeighbours.build(targets, sources, num_keys)
-                case CsrDirection.FORWARD:
-                    num_keys = self._graph.node_count(src_type)
-                    table = _DistinctNeighbours.build(sources, targets, num_keys)
-                case _ as unreachable:
-                    assert_never(unreachable)
-            self._built[key] = table
-        return table
-
-
-def _has_outgoing(graph: HeteroGraph, edge_type: EdgeTypeTuple) -> NDArray[np.bool_]:
-    """Return whether each source entity has an edge of ``edge_type``."""
-    sources = graph.edge_index(edge_type)[0].numpy()
-    has_outgoing: NDArray[np.bool_] = (
-        np.bincount(sources, minlength=graph.node_count(edge_type[0])) > 0
-    )
-    return has_outgoing
+    A head-anchored rule's constant is the target's tail, linked from the
+    sources reaching it; a tail-anchored rule's constant is its head.
+    """
+    match anchor:
+        case WalkAnchor.HEAD:
+            return index.neighbours(target, CsrDirection.REVERSE)
+        case WalkAnchor.TAIL:
+            return index.neighbours(target, CsrDirection.FORWARD)
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def _metrics(

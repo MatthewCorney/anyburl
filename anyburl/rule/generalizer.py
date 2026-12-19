@@ -4,12 +4,19 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from ..exceptions import ConfigurationError, InvalidRuleError
-from .model import Atom, PathStep, Rule, RuleType, Term, classify_rule
+from .model import (
+    OBJECT_VARIABLE,
+    SUBJECT_VARIABLE,
+    Atom,
+    PathStep,
+    Rule,
+    RuleType,
+    Term,
+    classify_rule,
+)
 
 __all__ = ["RuleGeneralizer"]
 
-SUBJECT_VARIABLE: str = "X"
-OBJECT_VARIABLE: str = "Y"
 INTERMEDIATE_VARIABLE_PREFIX: str = "Z"
 MIN_AC1_LENGTH: int = 1
 
@@ -103,8 +110,8 @@ class RuleGeneralizer:
         rules = [] if cyclic is None else [cyclic]
         if self._allows_ac1(body_length=len(path) - 1):
             rules.extend(
-                self._create_ac1_rule(path, ctx, ground_subject=ground_subject)
-                for ground_subject in (True, False)
+                self._create_ac1_rule(path, ctx, head_atom=head_atom)
+                for head_atom in _ac1_head_atoms(path, ctx)
             )
         return [r for r in rules if not r.is_tautological]
 
@@ -192,7 +199,7 @@ class RuleGeneralizer:
         path: Sequence[PathStep],
         ctx: _GeneralizationContext,
         *,
-        ground_subject: bool,
+        head_atom: Atom,
     ) -> Rule:
         """Create an AC1 rule with one constant in the head.
 
@@ -202,31 +209,14 @@ class RuleGeneralizer:
             The walk path steps.
         ctx : _GeneralizationContext
             Shared generalization context.
-        ground_subject : bool
-            If ``True``, ground the subject (head entity) as a constant.
-            If ``False``, ground the object (tail entity).
+        head_atom : Atom
+            Head with its subject or object grounded.
 
         Returns
         -------
         Rule
             An AC1 rule.
         """
-        head_entity_id = path[0][0]
-        tail_entity_id = path[-1][0]
-
-        if ground_subject:
-            subject = Term.constant(head_entity_id, node_type=ctx.head_type)
-            object_ = Term.variable(OBJECT_VARIABLE, node_type=ctx.tail_type)
-        else:
-            subject = Term.variable(SUBJECT_VARIABLE, node_type=ctx.head_type)
-            object_ = Term.constant(tail_entity_id, node_type=ctx.tail_type)
-
-        head_atom = Atom(
-            relation=ctx.target_relation,
-            subject=subject,
-            object_=object_,
-        )
-
         body = self._build_body_atoms(path, _ending_at_object(ctx, len(path)))
         return Rule(head=head_atom, body=body, rule_type=RuleType.AC1)
 
@@ -268,6 +258,20 @@ class RuleGeneralizer:
             atoms.append(atom)
 
         return tuple(atoms)
+
+
+def _ac1_head_atoms(
+    path: Sequence[PathStep], ctx: _GeneralizationContext
+) -> tuple[Atom, Atom]:
+    """Return the AC1 heads grounding the head entity, then the tail entity."""
+    subject_variable = Term.variable(SUBJECT_VARIABLE, node_type=ctx.head_type)
+    object_variable = Term.variable(OBJECT_VARIABLE, node_type=ctx.tail_type)
+    subject_constant = Term.constant(path[0][0], node_type=ctx.head_type)
+    object_constant = Term.constant(path[-1][0], node_type=ctx.tail_type)
+    return (
+        Atom(ctx.target_relation, subject_constant, object_variable),
+        Atom(ctx.target_relation, subject_variable, object_constant),
+    )
 
 
 def _ending_at_object(

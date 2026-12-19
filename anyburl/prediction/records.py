@@ -7,8 +7,13 @@ from torch import Tensor
 
 from ..core import BodyChain, PathKind
 from ..exceptions import ConfigurationError
-from ..rule import Rule, RuleMetrics, RuleType
-from ..rule.quality import NO_UNSEEN_NEGATIVES, corrected_confidence
+from ..rule import (
+    NO_UNSEEN_NEGATIVES,
+    Rule,
+    RuleMetrics,
+    RuleType,
+    corrected_confidence,
+)
 from .scoring import ConfidenceAggregation, GroundingWeighting
 
 __all__ = [
@@ -22,7 +27,10 @@ __all__ = [
 ]
 
 NO_LENGTH_PENALTY: float = 1.0
+"""Length-penalty factor that leaves confidences unchanged."""
+
 UNPENALISED_BODY_LENGTH: int = 1
+"""Number of body atoms a rule has before the length penalty applies."""
 
 
 class UnreachedRanking(StrEnum):

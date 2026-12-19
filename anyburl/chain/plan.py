@@ -11,7 +11,9 @@ from ..core import QueryDirection
 from ..graph import mirrored_edge_type, validate_chain
 from .tables import (
     CsrTables,
+    block_offsets,
     chain_level_types,
+    concat_blocks,
     forward_csr_tables,
     reverse_csr_tables,
 )
@@ -104,23 +106,8 @@ def plan_chains(
     level_types = [chain_level_types(graph, chain) for chain in ordered]
     return ChainPlan(
         tables=tables,
-        edge_ids=_concat(edge_ids),
-        edge_starts=_starts(edge_ids),
-        level_types=_concat(level_types),
-        level_starts=_starts(level_types),
+        edge_ids=concat_blocks(edge_ids),
+        edge_starts=block_offsets(edge_ids),
+        level_types=concat_blocks(level_types),
+        level_starts=block_offsets(level_types),
     )
-
-
-def _concat(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
-    """Concatenate blocks, returning an empty array when there are none."""
-    if not blocks:
-        return np.zeros(0, dtype=np.int64)
-    concatenated: NDArray[np.int64] = np.concatenate(blocks)
-    return concatenated
-
-
-def _starts(blocks: list[NDArray[np.int64]]) -> NDArray[np.int64]:
-    """Return where each block starts once concatenated, plus the total."""
-    starts = np.zeros(len(blocks) + 1, dtype=np.int64)
-    np.cumsum([block.shape[0] for block in blocks], out=starts[1:])
-    return starts

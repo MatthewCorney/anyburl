@@ -134,28 +134,12 @@ class NumbaWalkEngine:
         seed = self._next_seed()
         excluded_edge, excluded_reverse_edge = self._excluded_edges(triple)
         if self._config.strategy in MERGED_STRATEGIES:
-            merged = self._graph.cached(build_merged_adjacency)
-            run_merged_walks(
-                merged.segment_crow,
-                merged.segment_start,
-                merged.edge_ids,
-                merged.dst_ids,
-                merged.type_base,
-                view.edge_dst_type,
-                self._merged_selection(),
-                self._ending_code(),
-                triple.head_id,
+            self._run_merged(
+                triple,
                 start_type,
-                triple.tail_id,
                 tail_type,
-                excluded_edge,
-                excluded_reverse_edge,
-                self._config.min_length,
-                self._config.max_length,
-                self._config.max_attempts,
+                (excluded_edge, excluded_reverse_edge),
                 seed,
-                self._out_buffer,
-                self._out_lengths,
             )
             return self._decode_unique_paths()
         run_walks(
@@ -186,6 +170,38 @@ class NumbaWalkEngine:
         )
 
         return self._decode_unique_paths()
+
+    def _run_merged(
+        self,
+        triple: Triple,
+        start_type: int,
+        tail_type: int,
+        excluded_edges: tuple[int, int],
+        seed: int,
+    ) -> None:
+        """Fill the output buffers with walks over the merged adjacency."""
+        merged = self._graph.cached(build_merged_adjacency)
+        run_merged_walks(
+            merged.segment_crow,
+            merged.segment_start,
+            merged.edge_ids,
+            merged.dst_ids,
+            merged.type_base,
+            self._view.edge_dst_type,
+            self._merged_selection(),
+            self._ending_code(),
+            triple.head_id,
+            start_type,
+            triple.tail_id,
+            tail_type,
+            *excluded_edges,
+            self._config.min_length,
+            self._config.max_length,
+            self._config.max_attempts,
+            seed,
+            self._out_buffer,
+            self._out_lengths,
+        )
 
     def _ending_code(self) -> int:
         """Return the kernel code of the configured walk ending."""

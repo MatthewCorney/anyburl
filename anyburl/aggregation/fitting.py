@@ -13,16 +13,16 @@ from ..rule_evaluation import RuleSet
 from ..stratification import RelationDegrees, relation_degrees
 from .features import CandidateFeaturizer, QueryFeaturizer
 from .model import AggregatorConfig, LinearAggregator
-from .residual import JointFeaturizer
-from .scorer import AggregatedScorer
-from .shared import SharedFeaturizer
-from .training import (
+from .queries import (
     CandidateSampling,
     CandidateScope,
     KnownAnswers,
-    build_training_set,
     ranking_queries,
 )
+from .residual import JointFeaturizer
+from .scorer import AggregatedScorer
+from .shared import SharedFeaturizer
+from .training import build_training_set
 
 __all__ = ["AggregationSetup", "FeaturizerKind", "fit_aggregated_scorer"]
 

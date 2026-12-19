@@ -66,13 +66,7 @@ class RelationDegrees:
 
     def of_target(self, query: QueryRank) -> int:
         """Return the degree of the entity ``query`` was asked to rank."""
-        match query.direction:
-            case QueryDirection.TAIL:
-                return int(self.tail[query.target_id].item())
-            case QueryDirection.HEAD:
-                return int(self.head[query.target_id].item())
-            case _ as unreachable:
-                assert_never(unreachable)
+        return int(self.of_candidates(query.direction)[query.target_id].item())
 
 
 def relation_degrees(graph: HeteroGraph, edge_type: EdgeTypeTuple) -> RelationDegrees:

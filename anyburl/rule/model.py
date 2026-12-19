@@ -7,6 +7,8 @@ from typing import assert_never
 from ..exceptions import InvalidRuleError
 
 __all__ = [
+    "OBJECT_VARIABLE",
+    "SUBJECT_VARIABLE",
     "Atom",
     "PathStep",
     "Rule",
@@ -17,6 +19,11 @@ __all__ = [
 ]
 
 ACYCLIC_BODY_LENGTH: int = 1
+
+SUBJECT_VARIABLE: str = "X"
+"""Variable bound to the head atom's subject."""
+OBJECT_VARIABLE: str = "Y"
+"""Variable bound to the head atom's object."""
 
 PathStep = tuple[int, str, str]
 """One walk step: ``(entity_id, node_type, relation_to_next_entity)``.
@@ -330,12 +337,12 @@ class Rule:
     @property
     def constants(self) -> frozenset[tuple[int, str]]:
         """Return all constant (entity_id, node_type) pairs in the rule."""
-        result: set[tuple[int, str]] = set()
-        for atom in (self.head, *self.body):
-            for term in (atom.subject, atom.object_):
-                if term.kind is TermKind.CONSTANT and term.entity_id is not None:
-                    result.add((term.entity_id, term.node_type))
-        return frozenset(result)
+        return frozenset(
+            (term.entity_id, term.node_type)
+            for atom in (self.head, *self.body)
+            for term in (atom.subject, atom.object_)
+            if term.kind is TermKind.CONSTANT and term.entity_id is not None
+        )
 
     def __str__(self) -> str:
         """Return human-readable rule string.

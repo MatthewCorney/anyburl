@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..chain.tables import forward_csr_tables
+from ..chain import forward_csr_tables
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

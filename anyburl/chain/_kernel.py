@@ -17,9 +17,6 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
-SEEN_UNSTAMPED: int = 0
-"""Initial marker value, distinct from every stamp the kernel issues."""
-
 FRONTIER_SLOTS: int = 2
 """Ping-pong buffers: the current level's frontier and the next one's."""
 
