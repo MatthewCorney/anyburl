@@ -9,7 +9,6 @@ rule on its own.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import assert_never
 
 import numpy as np
@@ -21,29 +20,11 @@ from ..graph import HeteroGraph
 from ..rule import Rule, RuleConfig, RuleMetrics, RuleType, metrics_from_counts
 from ..rule_evaluation import HeadCoverageWarning, RuleSet
 from ._kernel import OPEN_BODY, count_acyclic
+from .candidates import ANCHOR_CODES, AcyclicCandidates, candidates_of_steps
 from .generalization import AcyclicStep, WalkAnchor, acyclic_rule
 from .index import AcyclicIndex, DistinctNeighbours
 
-__all__ = ["learn_acyclic_rules"]
-
-ANCHOR_CODES: tuple[WalkAnchor, ...] = tuple(WalkAnchor)
-"""Anchors in code order: a candidate's anchor column indexes this."""
-
-CANDIDATE_COLUMNS: int = 5
-"""Target, anchor, head constant, body edge type and body constant."""
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidates:
-    """Distinct candidate rules as integer columns, in first-seen order.
-
-    ``rows[:, 0]`` and ``rows[:, 3]`` index ``edge_types``; ``rows[:, 1]``
-    indexes :data:`ANCHOR_CODES`; ``rows[:, 4]`` is the body constant or
-    ``OPEN_BODY``.
-    """
-
-    edge_types: tuple[EdgeTypeTuple, ...]
-    rows: NDArray[np.int64]
+__all__ = ["learn_acyclic_rules", "learn_candidate_rules"]
 
 
 def learn_acyclic_rules(
@@ -66,7 +47,28 @@ def learn_acyclic_rules(
         Passing rules with their metrics, in the order their candidates
         first appear: each step's grounded rule, then its open rule.
     """
-    candidates = _candidates_of(steps)
+    return learn_candidate_rules(candidates_of_steps(steps), graph, config)
+
+
+def learn_candidate_rules(
+    candidates: AcyclicCandidates, graph: HeteroGraph, config: RuleConfig
+) -> RuleSet:
+    """Count candidate acyclic rules and keep those that pass.
+
+    Parameters
+    ----------
+    candidates : AcyclicCandidates
+        Distinct candidates, in the order the result keeps.
+    graph : HeteroGraph
+        The graph the rules are evaluated on.
+    config : RuleConfig
+        Quality floors for :attr:`RuleType.ACYCLIC` rules.
+
+    Returns
+    -------
+    RuleSet
+        Passing rules with their metrics, in candidate order.
+    """
     predictions, support = _count(candidates, graph)
     thresholds = config.thresholds_for(RuleType.ACYCLIC)
     eligible = np.flatnonzero(support >= thresholds.min_support)
@@ -88,52 +90,8 @@ def learn_acyclic_rules(
     )
 
 
-def _candidates_of(steps: Sequence[AcyclicStep]) -> _Candidates:
-    """Encode each step's grounded then open candidate, dropping repeats."""
-    codes: dict[EdgeTypeTuple, int] = {}
-    encoded = np.array(
-        [
-            (
-                codes.setdefault(step.target_edge_type, len(codes)),
-                ANCHOR_CODES.index(step.anchor),
-                step.constant_id,
-                codes.setdefault(step.body_edge_type, len(codes)),
-                step.neighbor_id,
-            )
-            for step in steps
-        ],
-        dtype=np.int64,
-    ).reshape(-1, CANDIDATE_COLUMNS)
-    is_tautological = _is_tautological(encoded)
-    open_rows = encoded.copy()
-    open_rows[:, 4] = OPEN_BODY
-    interleaved = np.stack([encoded, open_rows], axis=1).reshape(-1, CANDIDATE_COLUMNS)
-    is_dropped = np.stack(
-        [is_tautological, np.zeros_like(is_tautological)], axis=1
-    ).ravel()
-    kept = interleaved[~is_dropped]
-    _, first = np.unique(kept, axis=0, return_index=True)
-    return _Candidates(edge_types=tuple(codes), rows=kept[np.sort(first)])
-
-
-def _is_tautological(encoded: NDArray[np.int64]) -> NDArray[np.bool_]:
-    """Return which grounded candidates repeat their head as their body.
-
-    ``r(X, c) :- r(X, c)`` arises from a head-anchored step along the target
-    edge type back to the constant; a tail-anchored body never matches its
-    constant subject, and an open body never matches a constant.
-    """
-    head_anchor = ANCHOR_CODES.index(WalkAnchor.HEAD)
-    is_tautological: NDArray[np.bool_] = (
-        (encoded[:, 1] == head_anchor)
-        & (encoded[:, 3] == encoded[:, 0])
-        & (encoded[:, 4] == encoded[:, 2])
-    )
-    return is_tautological
-
-
 def _count(
-    candidates: _Candidates, graph: HeteroGraph
+    candidates: AcyclicCandidates, graph: HeteroGraph
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """Count every candidate's predictions and support, one group at a time."""
     rows = candidates.rows
@@ -183,7 +141,7 @@ def _known(
 
 
 def _metrics(
-    candidates: _Candidates,
+    candidates: AcyclicCandidates,
     graph: HeteroGraph,
     row: int,
     predictions: NDArray[np.int64],
@@ -196,7 +154,7 @@ def _metrics(
     )
 
 
-def _rule(candidates: _Candidates, row: int) -> Rule:
+def _rule(candidates: AcyclicCandidates, row: int) -> Rule:
     """Build the rule a candidate row stands for."""
     target, anchor, constant, body, neighbor = candidates.rows[row].tolist()
     step = AcyclicStep(

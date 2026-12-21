@@ -20,7 +20,7 @@ References
    *IJCAI*.
 """
 
-from .acyclic import AcyclicTriples
+from .acyclic import AcyclicSteps, AcyclicTriples
 from .aggregation import (
     AggregatedScorer,
     AggregationSetup,
@@ -71,6 +71,7 @@ from .split import (
 from .walk import EdgeWeighting, WalkStrategy
 
 __all__ = [
+    "AcyclicSteps",
     "AcyclicTriples",
     "AggregatedScorer",
     "AggregationSetup",

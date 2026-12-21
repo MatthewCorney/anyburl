@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from .acyclic import AcyclicTriples
+from .acyclic import AcyclicSteps, AcyclicTriples
 from .core import DEFAULT_RANDOM_SEED, EdgeTypeTuple, PathKind
 from .exceptions import ConfigurationError
 from .rule import (
@@ -84,6 +84,10 @@ class AnyBURLConfig:
     acyclic_triples : AcyclicTriples
         Whether the one-step walks start from the walk-sampled triples or
         from every triple of the target edge type(s).
+    acyclic_steps : AcyclicSteps
+        Whether acyclic rules come from sampled one-step walks or from every
+        edge leaving the triples' endpoints. Either way acyclic rules are
+        learned only when ``acyclic_samples_per_end`` is positive.
     seed : int
         Random seed for reproducibility.
 
@@ -116,6 +120,7 @@ class AnyBURLConfig:
     max_ac1_length: int | None = DEFAULT_MAX_AC1_LENGTH
     acyclic_samples_per_end: int = NO_ACYCLIC_SAMPLES
     acyclic_triples: AcyclicTriples = AcyclicTriples.WALK_SAMPLE
+    acyclic_steps: AcyclicSteps = AcyclicSteps.SAMPLED
 
     seed: int = DEFAULT_RANDOM_SEED
 

@@ -8,11 +8,16 @@ from torch_geometric.data import HeteroData
 from ._logging import get_logger, progress
 from .acyclic import (
     AcyclicStep,
+    AcyclicSteps,
     AcyclicStepSampler,
     AcyclicTriples,
+    TargetPairs,
+    every_edge_candidates,
     every_triple,
     generalize_acyclic,
     learn_acyclic_rules,
+    learn_candidate_rules,
+    pairs_of_triples,
 )
 from .aggregation import AggregatedScorer, AggregationSetup, fit_aggregated_scorer
 from .anytime import (
@@ -32,7 +37,7 @@ from .exceptions import NotFittedError
 from .graph import HeteroGraph
 from .pipeline_config import NO_ACYCLIC_SAMPLES, AnyBURLConfig
 from .prediction import MultiRelationPredictor, Prediction, PredictionConfig
-from .rule import PathStep, Rule
+from .rule import PathStep, Rule, RuleType
 from .rule_evaluation import RuleEvaluator, RuleSet
 from .sampler import build_triple_sampler
 from .walk import NumbaWalkEngine, PathWalker
@@ -101,7 +106,9 @@ class AnyBURL:
         self._sample_acyclic(self.graph)
         self._generalize()
         evaluator = RuleEvaluator(self.graph, self.config.rule_config())
-        self.results = evaluator.evaluate_batch(self.rules)
+        evaluated = evaluator.evaluate_batch(self.rules)
+        every_edge = self._learn_every_edge_acyclic(self.graph)
+        self.results = RuleSet.of((*every_edge.pairs, *evaluated.pairs))
         return self
 
     def fit_anytime(
@@ -154,8 +161,49 @@ class AnyBURL:
         self.triples = build_triple_sampler(
             graph, self.config.sampler_config()
         ).sample()
-        self._sample_acyclic(graph)
-        return learn_acyclic_rules(self.acyclic_steps, graph, self.config.rule_config())
+        match self.config.acyclic_steps:
+            case AcyclicSteps.SAMPLED:
+                self._sample_acyclic(graph)
+                return learn_acyclic_rules(
+                    self.acyclic_steps, graph, self.config.rule_config()
+                )
+            case AcyclicSteps.EVERY_EDGE:
+                return self._learn_every_edge_acyclic(graph)
+            case _ as unreachable:
+                assert_never(unreachable)
+
+    def _learn_every_edge_acyclic(self, graph: HeteroGraph) -> RuleSet:
+        """Learn acyclic rules from every edge leaving the acyclic triples."""
+        is_enabled = self.config.acyclic_samples_per_end != NO_ACYCLIC_SAMPLES
+        if not is_enabled or self.config.acyclic_steps is not AcyclicSteps.EVERY_EDGE:
+            return RuleSet.of(())
+        config = self.config.rule_config()
+        targets, min_repeats = self._acyclic_pairs(
+            graph, config.thresholds_for(RuleType.ACYCLIC).min_support
+        )
+        candidates = every_edge_candidates(targets, graph, min_repeats=min_repeats)
+        return learn_candidate_rules(candidates, graph, config)
+
+    def _acyclic_pairs(
+        self, graph: HeteroGraph, min_support: int
+    ) -> tuple[list[TargetPairs], int]:
+        """Return the pairs acyclic steps leave from, and the repeats to require.
+
+        Repeats bound support from below, so the support floor prunes
+        candidates only when the pairs are every target edge.
+        """
+        match self.config.acyclic_triples:
+            case AcyclicTriples.WALK_SAMPLE:
+                return pairs_of_triples(self.triples), 1
+            case AcyclicTriples.EVERY_TRIPLE:
+                target = self.config.target_edge_type
+                edge_types = graph.edge_types if target is None else [target]
+                pairs = [
+                    TargetPairs.of_edges(graph, edge_type) for edge_type in edge_types
+                ]
+                return pairs, min_support
+            case _ as unreachable:
+                assert_never(unreachable)
 
     def predict(
         self,
@@ -347,7 +395,10 @@ class AnyBURL:
     def _sample_acyclic(self, graph: HeteroGraph) -> None:
         """Draw one-step walks from both endpoints of each acyclic triple."""
         samples = self.config.acyclic_samples_per_end
-        if samples == NO_ACYCLIC_SAMPLES:
+        if (
+            samples == NO_ACYCLIC_SAMPLES
+            or self.config.acyclic_steps is not AcyclicSteps.SAMPLED
+        ):
             return
         sampler = AcyclicStepSampler(graph, self.config.seed)
         self.acyclic_steps = [

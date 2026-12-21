@@ -10,7 +10,7 @@ from ..core import EdgeTypeTuple, Triple
 from ..graph import HeteroGraph, mirrored_edge_type
 from .generalization import AcyclicStep, WalkAnchor
 
-__all__ = ["AcyclicStepSampler", "AcyclicTriples", "every_triple"]
+__all__ = ["AcyclicStepSampler", "AcyclicSteps", "AcyclicTriples", "every_triple"]
 
 
 class AcyclicTriples(StrEnum):
@@ -27,6 +27,21 @@ class AcyclicTriples(StrEnum):
 
     WALK_SAMPLE = "walk_sample"
     EVERY_TRIPLE = "every_triple"
+
+
+class AcyclicSteps(StrEnum):
+    """Which edges leaving a triple's endpoints acyclic rules are learned from.
+
+    Attributes
+    ----------
+    SAMPLED : str
+        ``acyclic_samples_per_end`` uniformly drawn edges from each endpoint.
+    EVERY_EDGE : str
+        Every edge leaving either endpoint, counted in bulk without sampling.
+    """
+
+    SAMPLED = "sampled"
+    EVERY_EDGE = "every_edge"
 
 
 def every_triple(
