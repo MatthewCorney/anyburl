@@ -71,6 +71,16 @@ class TestPredict:
 
 
 class TestFitAnytime:
+    def test_forgets_the_paths_of_an_earlier_fit(
+        self, simple_hetero_data: HeteroData
+    ) -> None:
+        pipeline = AnyBURL(CONFIG).fit(simple_hetero_data)
+
+        pipeline.fit_anytime(simple_hetero_data, AnytimeConfig(min_length=1))
+
+        assert pipeline.paths == []
+        assert pipeline.report is not None
+
     def test_learns_acyclic_rules_alongside_the_loop(
         self, simple_hetero_data: HeteroData
     ) -> None:

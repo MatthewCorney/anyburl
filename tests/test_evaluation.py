@@ -16,6 +16,7 @@ from anyburl.evaluation import (
 from anyburl.exceptions import ConfigurationError
 from anyburl.graph import HeteroGraph
 from anyburl.prediction import RulePredictor
+from anyburl.query_ranking import _single_intra_op_thread
 from anyburl.rule import Rule
 from anyburl.rule_evaluation import RuleSet
 from tests.rules import metrics_with
@@ -408,6 +409,17 @@ class TestThreadedRanking:
             predictor, perfect_eval_graph, EvaluationConfig(num_threads=3)
         ).rank_queries(triples)
 
+        assert torch.get_num_threads() == before
+
+    def test_overlapping_rankings_restore_the_count_last(self) -> None:
+        before = torch.get_num_threads()
+
+        with _single_intra_op_thread():
+            with _single_intra_op_thread():
+                pass
+            during_outer = torch.get_num_threads()
+
+        assert during_outer == 1
         assert torch.get_num_threads() == before
 
     def test_rejects_fewer_than_one_thread(self) -> None:

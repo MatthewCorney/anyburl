@@ -17,6 +17,7 @@ from typing import Protocol
 
 import numpy as np
 
+from .exceptions import ConfigurationError
 from .rule import Rule, RuleMetrics
 
 __all__ = [
@@ -119,7 +120,7 @@ class ShortestFirstScheduler:
     """
 
     def __init__(self, lengths: Sequence[int]) -> None:
-        self._open = sorted(lengths)
+        self._open = sorted(set(lengths))
 
     def next_length(self) -> int | None:
         """Return the shortest unsaturated length."""
@@ -150,7 +151,11 @@ class EpsilonGreedyScheduler:
     """
 
     def __init__(self, lengths: Sequence[int], exploration: float, seed: int) -> None:
-        self._open = sorted(lengths)
+        if not 0.0 <= exploration <= 1.0:
+            raise ConfigurationError(
+                f"exploration must be in [0.0, 1.0], got {exploration}"
+            )
+        self._open = sorted(set(lengths))
         self._rates: dict[int, float] = {}
         self._exploration = exploration
         self._rng = np.random.default_rng(seed)
