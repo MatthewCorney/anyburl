@@ -7,13 +7,17 @@ it measures a fitted model.
 
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 from torch import Tensor
 
 from .chain import PathCounter
-from .core import EdgeTypeTuple
+from .core import EdgeTypeTuple, QueryDirection
 from .graph import HeteroGraph, validate_chain
 from .stratification import relation_degrees
+
+QUERY_DIRECTIONS: tuple[QueryDirection, ...] = tuple(QueryDirection)
+"""Directions in seed order: a query's generator is seeded with its index."""
 
 __all__ = [
     "MetaPathScorer",
@@ -78,6 +82,10 @@ class ZeroScorer:
 class RandomScorer:
     """Scores candidates uniformly at random, deterministically given ``seed``.
 
+    Each query draws from its own generator, seeded by ``seed``, the query
+    direction and the query entity, so scores do not depend on the order or
+    thread queries are scored in.
+
     Parameters
     ----------
     graph : HeteroGraph
@@ -96,17 +104,22 @@ class RandomScorer:
         seed: int = 0,
     ) -> None:
         self._endpoints = _Endpoints.of(graph, target_edge_type)
-        self._generator = torch.Generator().manual_seed(seed)
+        self._seed = seed
 
     def score_tails(self, head_id: int) -> Tensor:
         """Return uniform random scores over all candidate tails."""
-        del head_id
-        return torch.rand(self._endpoints.num_tails, generator=self._generator)
+        return self._draw(QueryDirection.TAIL, head_id, self._endpoints.num_tails)
 
     def score_heads(self, tail_id: int) -> Tensor:
         """Return uniform random scores over all candidate heads."""
-        del tail_id
-        return torch.rand(self._endpoints.num_heads, generator=self._generator)
+        return self._draw(QueryDirection.HEAD, tail_id, self._endpoints.num_heads)
+
+    def _draw(self, direction: QueryDirection, entity: int, count: int) -> Tensor:
+        """Return ``count`` scores from the query's own generator."""
+        rng = np.random.default_rng(
+            (self._seed, QUERY_DIRECTIONS.index(direction), entity)
+        )
+        return torch.from_numpy(rng.random(count, dtype=np.float32))
 
 
 class PopularityScorer:

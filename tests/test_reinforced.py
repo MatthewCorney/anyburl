@@ -2,6 +2,7 @@
 
 import pytest
 
+from anyburl.exceptions import ConfigurationError
 from anyburl.reinforced import (
     EpsilonGreedyScheduler,
     ShortestFirstScheduler,
@@ -55,6 +56,13 @@ class TestShortestFirstScheduler:
         scheduler.record(_outcome(1, 0.0, saturated=True))
         assert scheduler.next_length() == 2
 
+    def test_a_repeated_length_saturates_once(self) -> None:
+        scheduler = ShortestFirstScheduler([1, 1])
+
+        scheduler.record(_outcome(1, 0.0, saturated=True))
+
+        assert scheduler.next_length() is None
+
     def test_returns_none_once_every_length_saturates(self) -> None:
         scheduler = ShortestFirstScheduler([1])
 
@@ -64,6 +72,13 @@ class TestShortestFirstScheduler:
 
 
 class TestEpsilonGreedyScheduler:
+    @pytest.mark.parametrize("exploration", [-0.1, 1.5])
+    def test_rejects_exploration_outside_unit_interval(
+        self, exploration: float
+    ) -> None:
+        with pytest.raises(ConfigurationError, match="exploration"):
+            EpsilonGreedyScheduler([1, 2], exploration, SEED)
+
     def test_tries_every_length_once_shortest_first(self) -> None:
         scheduler = EpsilonGreedyScheduler([1, 2, 3], GREEDY, SEED)
         tried = []

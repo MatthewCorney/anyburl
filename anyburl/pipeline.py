@@ -93,6 +93,7 @@ class AnyBURL:
         AnyBURL
             ``self``, for method chaining.
         """
+        self._reset()
         self.graph = _as_graph(data)
         self.triples = build_triple_sampler(
             self.graph, self.config.sampler_config()
@@ -139,6 +140,7 @@ class AnyBURL:
                 min_length=cfg.min_walk_length, max_length=cfg.max_walk_length
             )
 
+        self._reset()
         self.graph = _as_graph(data)
         acyclic = self._learn_acyclic(self.graph)
         learner = AnytimeLearner(self._mining_stages(self.graph), anytime_config)
@@ -146,6 +148,15 @@ class AnyBURL:
         self.results = RuleSet.of((*acyclic.pairs, *chained.pairs))
         self.rules = list(learner.candidates)
         return self
+
+    def _reset(self) -> None:
+        """Forget what an earlier fit sampled, walked and learned."""
+        self.triples = []
+        self.paths = []
+        self.acyclic_steps = []
+        self.rules = []
+        self.results = RuleSet.of(())
+        self.report = None
 
     def _learn_acyclic(self, graph: HeteroGraph) -> RuleSet:
         """Sample, generalize and evaluate acyclic rules on their own."""

@@ -31,6 +31,16 @@ def test_random_scorer_is_reproducible(evaluator_graph: HeteroGraph) -> None:
     assert torch.equal(first, second)
 
 
+def test_random_scores_do_not_depend_on_query_order(
+    evaluator_graph: HeteroGraph,
+) -> None:
+    scorer = RandomScorer(evaluator_graph, TARGET, seed=7)
+    first = scorer.score_tails(0)
+    scorer.score_tails(1)
+
+    assert torch.equal(scorer.score_tails(0), first)
+
+
 def test_popularity_scorer_counts_degree(evaluator_graph: HeteroGraph) -> None:
     scorer = PopularityScorer(evaluator_graph, TARGET)
     edge_index = evaluator_graph.edge_index(TARGET)

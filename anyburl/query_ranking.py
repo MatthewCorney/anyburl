@@ -1,5 +1,6 @@
 """Rank the correct answer of every link prediction query, optionally threaded."""
 
+import threading
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -232,15 +233,37 @@ def _rank_in_chunks(
         return [entry for ranked in pool.map(rank_chunk, chunks) for entry in ranked]
 
 
+@dataclass(slots=True)
+class _IntraOpThreads:
+    """How many rankings hold torch to one intra-op thread, and the count before."""
+
+    holders: int = 0
+    previous: int = SINGLE_THREAD
+
+
+_intra_op_threads = _IntraOpThreads()
+_intra_op_lock = threading.Lock()
+
+
 @contextmanager
 def _single_intra_op_thread() -> Iterator[None]:
-    """Run torch operations on one intra-op thread, restoring the count after."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(SINGLE_THREAD)
+    """Run torch operations on one intra-op thread, restoring the count after.
+
+    The count is process-wide, so overlapping rankings share one hold: the
+    first saves the count and the last restores it.
+    """
+    with _intra_op_lock:
+        if _intra_op_threads.holders == 0:
+            _intra_op_threads.previous = torch.get_num_threads()
+            torch.set_num_threads(SINGLE_THREAD)
+        _intra_op_threads.holders += 1
     try:
         yield
     finally:
-        torch.set_num_threads(previous)
+        with _intra_op_lock:
+            _intra_op_threads.holders -= 1
+            if _intra_op_threads.holders == 0:
+                torch.set_num_threads(_intra_op_threads.previous)
 
 
 def _queries_of(known: HeteroGraph, test_triples: Sequence[Triple]) -> list[_Query]:
