@@ -4,6 +4,8 @@ Learns first-order Horn rules from a PyTorch Geometric ``HeteroData`` graph
 and applies them to link prediction.
 
 The top level exports the everyday API: :class:`AnyBURL` and its config,
+:class:`AnyBURLModel` for untyped knowledge graphs given as PyG-style
+triples (see :mod:`anyburl.kg`),
 graph and domain types, rules and their metrics, prediction, evaluation,
 splits, anytime mining, the learned aggregator, and the exception hierarchy.
 Advanced building blocks stay in their subpackages: :mod:`anyburl.rule`,
@@ -44,6 +46,7 @@ from .exceptions import (
     NotFittedError,
 )
 from .graph import HeteroGraph
+from .kg import AnyBURLModel, TripleTensors
 from .parallel import RelationFit, fit_relations_anytime
 from .pipeline import AnyBURL, AnyBURLConfig
 from .prediction import (
@@ -78,6 +81,7 @@ __all__ = [
     "AnyBURL",
     "AnyBURLConfig",
     "AnyBURLError",
+    "AnyBURLModel",
     "AnytimeConfig",
     "AnytimeReport",
     "ConfidenceAggregation",
@@ -115,6 +119,7 @@ __all__ = [
     "TieHandling",
     "Triple",
     "TripleSplit",
+    "TripleTensors",
     "UnreachedRanking",
     "ValidationSplit",
     "WalkStrategy",

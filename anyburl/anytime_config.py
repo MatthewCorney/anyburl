@@ -1,7 +1,7 @@
 """Budget and stopping rules for an anytime mining run."""
 
 from dataclasses import dataclass
-from typing import assert_never
+from typing import Self, assert_never
 
 from .core import DEFAULT_RANDOM_SEED
 from .exceptions import ConfigurationError
@@ -16,6 +16,12 @@ __all__ = ["AnytimeConfig"]
 
 DEFAULT_TOTAL_SECONDS: float = 10.0
 """Wall-clock budget for a mining run when none is given."""
+
+RECOMMENDED_SECONDS: float = 15.0
+"""Per-relation budget of :meth:`AnytimeConfig.recommended`."""
+
+RECOMMENDED_MIN_RULE_LENGTH: int = 1
+RECOMMENDED_MAX_RULE_LENGTH: int = 5
 
 DEFAULT_SATURATION: float = 0.01
 """New-rule fraction below which a length is considered exhausted."""
@@ -106,6 +112,39 @@ class AnytimeConfig:
             raise ConfigurationError(
                 f"exploration must be in [0.0, 1.0], got {self.exploration}"
             )
+
+    @classmethod
+    def recommended(
+        cls,
+        total_seconds: float = RECOMMENDED_SECONDS,
+        *,
+        seed: int = DEFAULT_RANDOM_SEED,
+    ) -> Self:
+        """Return the budget that pairs with :meth:`AnyBURLConfig.recommended`.
+
+        Rule lengths one to five, chosen by reward per second
+        (``EPSILON_GREEDY``). Ranking keeps improving up to about a minute
+        per relation on WN18RR; 15 seconds gets most of the way.
+
+        Parameters
+        ----------
+        total_seconds : float
+            Wall-clock budget per relation.
+        seed : int
+            Random seed for the exploration draws.
+
+        Returns
+        -------
+        Self
+            The recommended anytime configuration.
+        """
+        return cls(
+            total_seconds=total_seconds,
+            min_length=RECOMMENDED_MIN_RULE_LENGTH,
+            max_length=RECOMMENDED_MAX_RULE_LENGTH,
+            policy=LengthPolicy.EPSILON_GREEDY,
+            seed=seed,
+        )
 
     @property
     def lengths(self) -> range:

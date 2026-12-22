@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Self
 
 from torch import Tensor
 
@@ -27,6 +28,8 @@ __all__ = [
 ]
 
 NO_LENGTH_PENALTY: float = 1.0
+RECOMMENDED_UNSEEN_NEGATIVES: int = 5
+RECOMMENDED_LENGTH_PENALTY: float = 0.75
 """Length-penalty factor that leaves confidences unchanged."""
 
 UNPENALISED_BODY_LENGTH: int = 1
@@ -112,6 +115,29 @@ class PredictionConfig:
             raise ConfigurationError(
                 f"length_penalty must be in (0, 1], got {self.length_penalty}"
             )
+
+    @classmethod
+    def recommended(cls) -> Self:
+        """Return the scoring that ranks best on the standard benchmarks.
+
+        Each rule counts once per candidate, candidates are ordered
+        lexicographically by their best rules, every rule's confidence has
+        five unseen negatives added and loses a quarter per extra body atom,
+        and candidates no rule reaches are ranked by popularity.
+
+        Returns
+        -------
+        Self
+            The recommended prediction configuration.
+        """
+        return cls(
+            grounding_weighting=GroundingWeighting.ONCE,
+            aggregation=ConfidenceAggregation.LEXICOGRAPHIC,
+            unseen_negatives=RECOMMENDED_UNSEEN_NEGATIVES,
+            length_penalty=RECOMMENDED_LENGTH_PENALTY,
+            grounding_paths=PathKind.DISTINCT_ENTITIES,
+            unreached=UnreachedRanking.POPULARITY,
+        )
 
     def rule_confidence(self, rule: Rule, metrics: RuleMetrics) -> float:
         """Return the confidence a rule ranks candidates with.
