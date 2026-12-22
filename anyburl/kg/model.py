@@ -1,13 +1,13 @@
 """Rule-based link prediction with the interface of PyG's KGE models."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import NamedTuple, Self
 
 import torch
 from torch import Tensor
 
 from ..anytime_config import AnytimeConfig
-from ..core import DEFAULT_RANDOM_SEED, EntityScorer
+from ..core import EntityScorer
 from ..evaluation import LinkPredictionEvaluator, LinkPredictionMetrics, summarize_ranks
 from ..exceptions import ConfigurationError, NotFittedError
 from ..graph import HeteroGraph
@@ -64,8 +64,10 @@ class AnyBURLModel:
     prediction : PredictionConfig | None
         How rules score candidates; ``None`` uses
         :meth:`PredictionConfig.recommended`.
-    seed : int
-        Random seed for learning.
+    configure : Callable[[AnyBURLConfig], AnyBURLConfig] | None
+        Adjusts each relation's :meth:`AnyBURLConfig.recommended` settings,
+        such as ``lambda config: replace(config, seed=7)``; ``None`` keeps
+        them.
     """
 
     def __init__(
@@ -75,7 +77,7 @@ class AnyBURLModel:
         *,
         relation_names: Sequence[str] | None = None,
         prediction: PredictionConfig | None = None,
-        seed: int = DEFAULT_RANDOM_SEED,
+        configure: Callable[[AnyBURLConfig], AnyBURLConfig] | None = None,
     ) -> None:
         self.schema = KnowledgeGraphSchema.numbered(
             num_nodes, num_relations, relation_names
@@ -83,7 +85,7 @@ class AnyBURLModel:
         self._prediction = (
             PredictionConfig.recommended() if prediction is None else prediction
         )
-        self._seed = seed
+        self._configure = configure
         self._train: TripleTensors | None = None
         self._rules = RuleSet.of(())
         self._predictor: MultiRelationPredictor | None = None
@@ -119,9 +121,7 @@ class AnyBURLModel:
         """
         train = TripleTensors(head_index, rel_type, tail_index)
         self.schema.validate(train)
-        anytime = (
-            AnytimeConfig.recommended(seed=self._seed) if anytime is None else anytime
-        )
+        anytime = AnytimeConfig.recommended() if anytime is None else anytime
         data = self.schema.training_data(train)
         configs = [self._config_for(relation) for relation in train.relations()]
         fits = fit_relations_anytime(data, configs, anytime, num_workers=num_workers)
@@ -260,12 +260,12 @@ class AnyBURLModel:
         return ranks
 
     def _config_for(self, relation: int) -> AnyBURLConfig:
-        """Return the recommended learning settings of one relation."""
-        return AnyBURLConfig.recommended(
+        """Return the learning settings of one relation."""
+        config = AnyBURLConfig.recommended(
             self.schema.edge_type(relation),
             inverse_edge_type=self.schema.inverse_edge_type(relation),
-            seed=self._seed,
         )
+        return config if self._configure is None else self._configure(config)
 
     def _filter(
         self, triples: TripleTensors, known: TripleTensors | None
