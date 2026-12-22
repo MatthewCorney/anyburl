@@ -349,7 +349,11 @@ class AnyBURL:
         samples = self.config.acyclic_samples_per_end
         if samples == NO_ACYCLIC_SAMPLES:
             return
-        sampler = AcyclicStepSampler(graph, self.config.seed)
+        sampler = AcyclicStepSampler(
+            graph,
+            self.config.seed,
+            inverse_edge_types=self.config.inverse_edge_types,
+        )
         self.acyclic_steps = [
             step
             for triple in self._acyclic_triples(graph)

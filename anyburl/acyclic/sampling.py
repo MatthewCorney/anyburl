@@ -57,7 +57,9 @@ class AcyclicStepSampler:
     """Samples uniformly random edges leaving the endpoints of triples.
 
     Every edge leaving an endpoint is equally likely, whatever its type.
-    The triple's own edge, and its name-mirrored inverse, are never taken.
+    The triple's own edge is never taken, nor its reversed copy from the
+    tail: the edge type ``inverse_edge_types`` pairs with the target, else
+    the target with its node types swapped.
 
     Parameters
     ----------
@@ -65,11 +67,20 @@ class AcyclicStepSampler:
         The graph to walk.
     seed : int
         Random seed.
+    inverse_edge_types : tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...]
+        ``(edge_type, inverse)`` pairs naming each edge type's reversed copy.
     """
 
-    def __init__(self, graph: HeteroGraph, seed: int) -> None:
+    def __init__(
+        self,
+        graph: HeteroGraph,
+        seed: int,
+        *,
+        inverse_edge_types: tuple[tuple[EdgeTypeTuple, EdgeTypeTuple], ...] = (),
+    ) -> None:
         self._graph = graph
         self._rng = np.random.default_rng(seed)
+        self._inverse_of = dict(inverse_edge_types)
 
     def sample(self, triple: Triple, samples_per_end: int) -> list[AcyclicStep]:
         """Return distinct steps sampled from both endpoints of ``triple``.
@@ -90,7 +101,7 @@ class AcyclicStepSampler:
         steps: dict[AcyclicStep, None] = {}
         for anchor in WalkAnchor:
             for edge_type, neighbor in self._draw(triple, anchor, samples_per_end):
-                if _is_own_edge(triple, anchor, edge_type, neighbor):
+                if self._is_own_edge(triple, anchor, edge_type, neighbor):
                     continue
                 step = AcyclicStep(
                     target_edge_type=target,
@@ -134,12 +145,16 @@ class AcyclicStepSampler:
             )
         ]
 
-
-def _is_own_edge(
-    triple: Triple, anchor: WalkAnchor, edge_type: EdgeTypeTuple, neighbor: int
-) -> bool:
-    """Return whether a step retraces the triple's own edge."""
-    target = (triple.head_type, triple.relation, triple.tail_type)
-    if anchor is WalkAnchor.HEAD:
-        return edge_type == target and neighbor == triple.tail_id
-    return edge_type == mirrored_edge_type(target) and neighbor == triple.head_id
+    def _is_own_edge(
+        self,
+        triple: Triple,
+        anchor: WalkAnchor,
+        edge_type: EdgeTypeTuple,
+        neighbor: int,
+    ) -> bool:
+        """Return whether a step retraces the triple's own edge."""
+        target = (triple.head_type, triple.relation, triple.tail_type)
+        if anchor is WalkAnchor.HEAD:
+            return edge_type == target and neighbor == triple.tail_id
+        reverse = self._inverse_of.get(target, mirrored_edge_type(target))
+        return edge_type == reverse and neighbor == triple.head_id
