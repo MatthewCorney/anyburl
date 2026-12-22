@@ -223,6 +223,19 @@ if __name__ == "__main__":  # worker processes re-import this module
         print(fit.edge_type, len(fit.results), f"{fit.seconds:.1f}s")
 ```
 
+## Reproducing the benchmarks
+
+`examples/reproduce_benchmarks.py` downloads WN18RR or FB15k-237 through
+PyG and reports filtered MRR and Hits@K with the recommended settings:
+
+```bash
+python examples/reproduce_benchmarks.py wn18rr --workers 6
+```
+
+WN18RR test, 15 s per relation on 6 workers: MRR 0.496, Hits@1 0.454,
+Hits@10 0.575, about a minute in total. `--seconds 60 --cyclic-confidence
+sampled` reaches 0.498 (published AnyBURL-23: 0.499).
+
 ## Public API
 
 Everything in `anyburl.__all__` is the everyday API:
