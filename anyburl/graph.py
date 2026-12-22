@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import cast
+from typing import TypeVar, cast
 
 from torch import Tensor
 from torch_geometric.data import HeteroData
@@ -23,6 +23,9 @@ __all__ = [
     "suppress_sparse_csr_warning",
     "validate_chain",
 ]
+
+T = TypeVar("T")
+"""What :meth:`HeteroGraph.cached` builds."""
 
 logger = get_logger(__name__)
 
@@ -176,7 +179,7 @@ class HeteroGraph:
             num_dst=num_dst,
         )
 
-    def cached[T](self, build: Callable[["HeteroGraph"], T]) -> T:
+    def cached(self, build: Callable[["HeteroGraph"], T]) -> T:
         """Return ``build(self)``, computing it only on the first request.
 
         The graph is immutable, so anything built purely from it can be

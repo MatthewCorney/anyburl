@@ -2,12 +2,15 @@
 
 import logging
 from collections.abc import Collection, Iterator
+from typing import TypeVar
 
 from tqdm import tqdm
 
 __all__ = ["PACKAGE_LOGGER_NAME", "get_logger", "progress"]
 
 PACKAGE_LOGGER_NAME: str = "anyburl"
+
+T = TypeVar("T")
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -29,7 +32,7 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 
 
-def progress[T](items: Collection[T], *, desc: str) -> Iterator[T]:
+def progress(items: Collection[T], *, desc: str) -> Iterator[T]:
     """Iterate ``items`` with a progress bar on an interactive terminal.
 
     The bar is hidden when output is not a terminal, such as a log file,
