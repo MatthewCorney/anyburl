@@ -60,6 +60,14 @@ class TestAnyBURLModel:
 
         assert ("knows", "knows") in bodies
 
+    def test_describes_rules_without_types_and_forwards(
+        self, model: AnyBURLModel
+    ) -> None:
+        descriptions = {model.describe(rule) for rule, _ in model.rules_for(LIKES)}
+
+        assert "likes(X, Y) :- knows(X, Z0), knows(Z0, Y)" in descriptions
+        assert not any("_inv" in text or "entity" in text for text in descriptions)
+
     def test_ranks_held_out_triples_first(
         self, model: AnyBURLModel, splits: tuple[TripleTensors, TripleTensors]
     ) -> None:

@@ -12,6 +12,7 @@ __all__ = [
     "Atom",
     "PathStep",
     "Rule",
+    "RuleNotation",
     "RuleType",
     "Term",
     "TermKind",
@@ -57,6 +58,23 @@ class RuleType(StrEnum):
     AC1 = "ac1"
     CYCLIC = "cyclic"
     ACYCLIC = "acyclic"
+
+
+class RuleNotation(Enum):
+    """How rules, atoms and constants are written out.
+
+    Attributes
+    ----------
+    TYPED
+        Node types included, as ``person_born_in_city(X, city:3)``, because
+        one relation name may be shared by several edge types.
+    UNTYPED
+        Relation names and entity ids only, as ``born_in(X, 3)``, for graphs
+        with a single node type.
+    """
+
+    TYPED = auto()
+    UNTYPED = auto()
 
 
 class TermKind(Enum):
@@ -158,13 +176,19 @@ class Term:
 
     def __str__(self) -> str:
         """Return human-readable representation."""
-        match self.kind:
-            case TermKind.VARIABLE:
+        return self.format(RuleNotation.TYPED)
+
+    def format(self, notation: RuleNotation) -> str:
+        """Return the variable's name, or the constant in ``notation``."""
+        match self.kind, notation:
+            case TermKind.VARIABLE, _:
                 return str(self.name)
-            case TermKind.CONSTANT:
+            case TermKind.CONSTANT, RuleNotation.TYPED:
                 return f"{self.node_type}:{self.entity_id}"
-            case _ as unreachable:
-                assert_never(unreachable)
+            case TermKind.CONSTANT, RuleNotation.UNTYPED:
+                return str(self.entity_id)
+            case _:
+                raise InvalidRuleError(f"cannot format {self!r} as {notation!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,9 +238,21 @@ class Atom:
         Node types are included because one relation name may be shared by
         several edge types.
         """
-        src_type = self.subject.node_type
-        dst_type = self.object_.node_type
-        return f"{src_type}_{self.relation}_{dst_type}({self.subject}, {self.object_})"
+        return self.format(RuleNotation.TYPED)
+
+    def format(self, notation: RuleNotation) -> str:
+        """Return the atom in ``notation``, such as ``born_in(X, Y)`` untyped."""
+        arguments = (
+            f"({self.subject.format(notation)}, {self.object_.format(notation)})"
+        )
+        match notation:
+            case RuleNotation.TYPED:
+                src_type, dst_type = self.subject.node_type, self.object_.node_type
+                return f"{src_type}_{self.relation}_{dst_type}{arguments}"
+            case RuleNotation.UNTYPED:
+                return f"{self.relation}{arguments}"
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 def classify_rule(head: Atom, body: tuple[Atom, ...]) -> RuleType | None:
@@ -350,5 +386,9 @@ class Rule:
         Example: ``person_lives_in_city(X, Y) :- person_born_in_city(X, Z0),
         city_near_city(Z0, Y)``
         """
-        body_str = ", ".join(str(atom) for atom in self.body)
-        return f"{self.head} :- {body_str}"
+        return self.format(RuleNotation.TYPED)
+
+    def format(self, notation: RuleNotation) -> str:
+        """Return the rule in ``notation``, such as ``h(X, Y) :- b(X, Y)``."""
+        body = ", ".join(atom.format(notation) for atom in self.body)
+        return f"{self.head.format(notation)} :- {body}"

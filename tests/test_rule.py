@@ -9,6 +9,7 @@ from anyburl.rule import (
     RuleConfig,
     RuleGeneralizer,
     RuleMetrics,
+    RuleNotation,
     RuleThresholds,
     RuleType,
     Term,
@@ -84,6 +85,25 @@ def test_atom_edge_signature() -> None:
 def test_atom_str() -> None:
     atom = _atom("born_in", X_PERSON, Y_CITY)
     assert str(atom) == "person_born_in_city(X, Y)"
+
+
+def test_untyped_notation_drops_node_types() -> None:
+    atom = _atom("born_in", X_PERSON, CITY_1)
+
+    assert atom.format(RuleNotation.UNTYPED) == "born_in(X, 1)"
+
+
+def test_untyped_rule_notation() -> None:
+    assert (
+        cyclic_born_in_near().format(RuleNotation.UNTYPED)
+        == "lives_in(X, Y) :- born_in(X, Z0), near(Z0, Y)"
+    )
+
+
+def test_str_is_the_typed_notation() -> None:
+    rule = cyclic_born_in_near()
+
+    assert str(rule) == rule.format(RuleNotation.TYPED)
 
 
 def test_rule_length() -> None:
