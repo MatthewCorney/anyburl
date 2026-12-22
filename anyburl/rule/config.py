@@ -2,15 +2,18 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 
-from ..core import PathKind
+from ..core import DEFAULT_RANDOM_SEED, PathKind
 from ..exceptions import ConfigurationError
 from .model import RuleType
 
 __all__ = [
+    "DEFAULT_CONFIDENCE_SAMPLES",
     "DEFAULT_MIN_CONFIDENCE",
     "DEFAULT_MIN_HEAD_COVERAGE",
     "DEFAULT_MIN_SUPPORT",
+    "CyclicConfidence",
     "RuleConfig",
     "RuleThresholds",
 ]
@@ -18,6 +21,25 @@ __all__ = [
 DEFAULT_MIN_SUPPORT: int = 2
 DEFAULT_MIN_CONFIDENCE: float = 0.01
 DEFAULT_MIN_HEAD_COVERAGE: float = 0.01
+DEFAULT_CONFIDENCE_SAMPLES: int = 10_000
+
+
+class CyclicConfidence(StrEnum):
+    """How a cyclic rule's predictions and support are counted.
+
+    Attributes
+    ----------
+    EXACT : str
+        Every distinct pair the body reaches.
+    SAMPLED : str
+        The distinct pairs reached by one random walk from each of a sample
+        of start entities, at both ends of the body, never revisiting an
+        entity. This favours rules that hold for most start entities over
+        rules carried by a few high-degree ones.
+    """
+
+    EXACT = "exact"
+    SAMPLED = "sampled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,11 +104,19 @@ class RuleConfig:
     evaluation_paths : PathKind
         Which body paths count when measuring a rule's support and
         predictions: every path, or only distinct-entity paths.
+    cyclic_confidence : CyclicConfidence
+        Whether cyclic rules are counted exactly or from sampled walks.
+    confidence_samples : int
+        Start entities drawn at each end of a cyclic body when
+        ``cyclic_confidence`` is ``SAMPLED``.
+    seed : int
+        Seed for the sampled walks.
 
     Raises
     ------
     ConfigurationError
-        If any default parameter is out of its valid range.
+        If any default parameter is out of its valid range, or
+        ``confidence_samples`` is less than one.
     """
 
     min_support: int = DEFAULT_MIN_SUPPORT
@@ -94,9 +124,16 @@ class RuleConfig:
     min_head_coverage: float = DEFAULT_MIN_HEAD_COVERAGE
     per_type: Mapping[RuleType, RuleThresholds] = field(default_factory=dict)
     evaluation_paths: PathKind = PathKind.ALL
+    cyclic_confidence: CyclicConfidence = CyclicConfidence.EXACT
+    confidence_samples: int = DEFAULT_CONFIDENCE_SAMPLES
+    seed: int = DEFAULT_RANDOM_SEED
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
+        if self.confidence_samples < 1:
+            raise ConfigurationError(
+                f"confidence_samples must be positive, got {self.confidence_samples}"
+            )
         self.default_thresholds()
 
     def default_thresholds(self) -> RuleThresholds:
