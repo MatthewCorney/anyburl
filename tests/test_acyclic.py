@@ -26,6 +26,7 @@ from tests.rules import object_constant_rule, subject_constant_near_rule
 LIVES_IN = ("person", "lives_in", "city")
 BORN_IN = ("person", "born_in", "city")
 NEAR = ("city", "near", "city")
+ENTITY_LIKES = ("entity", "likes", "entity")
 
 
 class TestGeneralizeAcyclic:
@@ -81,6 +82,25 @@ class TestAcyclicStepSampler:
             for step in steps
             if step.anchor is WalkAnchor.HEAD
         )
+
+    def test_never_retraces_a_named_inverse_from_the_tail(self) -> None:
+        likes, liked_by = ENTITY_LIKES, ("entity", "liked_by", "entity")
+        data = HeteroData()
+        data["entity"].num_nodes = 2
+        data[likes].edge_index = torch.tensor([[0, 1], [1, 0]])
+        data[liked_by].edge_index = torch.tensor([[1, 0], [0, 1]])
+        sampler = AcyclicStepSampler(
+            HeteroGraph(data), seed=0, inverse_edge_types=((likes, liked_by),)
+        )
+
+        steps = sampler.sample(Triple(0, 1, "entity", "entity", "likes"), 200)
+        tail_steps = {
+            (step.body_edge_type, step.neighbor_id)
+            for step in steps
+            if step.anchor is WalkAnchor.TAIL
+        }
+
+        assert tail_steps == {(likes, 0)}
 
     def test_same_seed_same_steps(self, evaluator_graph: HeteroGraph) -> None:
         triple = Triple(3, 0, "person", "city", "lives_in")
