@@ -1,7 +1,7 @@
 # anyburl
 
 [![Tests](https://github.com/MatthewCorney/anyburl/actions/workflows/tests.yml/badge.svg)](https://github.com/MatthewCorney/anyburl/actions/workflows/tests.yml)
-[![Python](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
+[![Python](https://img.shields.io/badge/python-3.11--3.14-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
@@ -62,6 +62,17 @@ Out of scope:
 - No rule-file I/O and no interoperability with the Java AnyBURL.
 - No GPU or distributed execution; walks and grounding counts run on CPU.
 - The torch walk engine is removed; walks use Numba only.
+
+## Installation
+
+Python 3.11 to 3.14, with PyTorch 2.4 or later and PyTorch Geometric:
+
+```bash
+pip install git+https://github.com/MatthewCorney/anyburl.git
+```
+
+Install a CPU or CUDA build of PyTorch first if the environment needs a
+particular one; walks and rule counting run on the CPU either way.
 
 ## Quickstart
 
