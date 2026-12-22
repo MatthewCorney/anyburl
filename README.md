@@ -180,6 +180,38 @@ evaluator = LinkPredictionEvaluator(
 print(f"learned MRR={evaluator.evaluate(split.test_triples).mrr:.3f}")
 ```
 
+### Budgets, parallel relations and threads
+
+`fit` learns from one fixed batch of walks. `fit_anytime` keeps sampling
+batches until a wall-clock budget runs out, and with
+`LengthPolicy.EPSILON_GREEDY` (reinforced sampling, as in
+`AnytimeConfig.recommended`) spends it on the rule lengths whose new rules
+earn the most support x confidence per second. `pipeline.report` says how
+the budget was spent.
+
+```python
+from anyburl import AnytimeConfig
+
+pipeline = AnyBURL(config).fit_anytime(data, AnytimeConfig.recommended(5.0))
+print(pipeline.report.describe())
+```
+
+`fit_relations_anytime` learns several relations at once on worker
+processes, each with the full budget, and `EvaluationConfig(num_threads=...)`
+ranks queries on several threads with identical results:
+
+```python
+from anyburl import fit_relations_anytime
+
+if __name__ == "__main__":  # worker processes re-import this module
+    configs = [AnyBURLConfig.recommended(edge_type) for edge_type in data.edge_types]
+    fits = fit_relations_anytime(
+        data, configs, AnytimeConfig.recommended(5.0), num_workers=3
+    )
+    for fit in fits:
+        print(fit.edge_type, len(fit.results), f"{fit.seconds:.1f}s")
+```
+
 ## Public API
 
 Everything in `anyburl.__all__` is the everyday API:
