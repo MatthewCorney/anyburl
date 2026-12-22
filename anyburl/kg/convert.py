@@ -15,6 +15,7 @@ from torch_geometric.data import HeteroData
 
 from ..core import EdgeTypeTuple, Triple
 from ..exceptions import ConfigurationError
+from ..rule import Atom, Rule, RuleNotation
 
 __all__ = ["ENTITY_TYPE", "INVERSE_SUFFIX", "KnowledgeGraphSchema", "TripleTensors"]
 
@@ -177,6 +178,25 @@ class KnowledgeGraphSchema:
             data[self.edge_type(relation)].edge_index = triples.of_relation(relation)
         return data
 
+    def describe(self, rule: Rule) -> str:
+        """Return ``rule`` without node types, reversed relations written forwards.
+
+        ``likes(X, 7) :- knows_inv(X, A)`` reads ``likes(X, 7) :- knows(A, X)``,
+        as AnyBURL writes rules.
+
+        Parameters
+        ----------
+        rule : Rule
+            A rule learned on this graph.
+
+        Returns
+        -------
+        str
+            The rule, such as ``likes(X, Y) :- knows(X, Z0), knows(Z0, Y)``.
+        """
+        body = ", ".join(_forward_atom(atom) for atom in rule.body)
+        return f"{_forward_atom(rule.head)} :- {body}"
+
     def as_triples(self, edges: Tensor, relation: int) -> list[Triple]:
         """Return ``(2, n)`` edges of ``relation`` as triples."""
         name = self.relation_names[relation]
@@ -190,3 +210,13 @@ class KnowledgeGraphSchema:
             )
             for head, tail in zip(edges[0].tolist(), edges[1].tolist(), strict=True)
         ]
+
+
+def _forward_atom(atom: Atom) -> str:
+    """Return ``atom`` untyped, a reversed copy written as its forward relation."""
+    if not atom.relation.endswith(INVERSE_SUFFIX):
+        return atom.format(RuleNotation.UNTYPED)
+    relation = atom.relation.removesuffix(INVERSE_SUFFIX)
+    subject = atom.subject.format(RuleNotation.UNTYPED)
+    object_ = atom.object_.format(RuleNotation.UNTYPED)
+    return f"{relation}({object_}, {subject})"

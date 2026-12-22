@@ -99,7 +99,7 @@ def main():
     print(model(test.head_index[:5], test.rel_type[:5], test.tail_index[:5]))
     strongest = sorted(model.rules_for(0), key=lambda pair: -pair[1].confidence)
     for rule, metrics in strongest[:5]:
-        print(rule, f"conf={metrics.confidence:.2f}")
+        print(model.describe(rule), f"conf={metrics.confidence:.2f}")
 
 
 if __name__ == "__main__":  # worker processes re-import this module

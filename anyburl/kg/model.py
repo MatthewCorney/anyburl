@@ -15,6 +15,7 @@ from ..parallel import SINGLE_WORKER, fit_relations_anytime
 from ..pipeline_config import AnyBURLConfig
 from ..prediction import MultiRelationPredictor, PredictionConfig
 from ..query_ranking import EvaluationConfig
+from ..rule import Rule
 from ..rule_evaluation import RuleSet
 from .convert import KnowledgeGraphSchema, TripleTensors
 
@@ -137,6 +138,14 @@ class AnyBURLModel:
         """Return the learned rules of every relation."""
         self._fitted_predictor()
         return self._rules
+
+    def describe(self, rule: Rule) -> str:
+        """Return ``rule`` as ``likes(X, Y) :- knows(X, Z0), knows(Z0, Y)``.
+
+        Node types are left out and reversed relations written forwards with
+        their arguments swapped, as AnyBURL writes rules.
+        """
+        return self.schema.describe(rule)
 
     def rules_for(self, relation: int) -> RuleSet:
         """Return the learned rules predicting relation id ``relation``."""
