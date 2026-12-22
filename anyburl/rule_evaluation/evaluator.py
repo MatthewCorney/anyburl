@@ -19,6 +19,7 @@ from ..graph import HeteroGraph
 from ..rule import (
     NO_PREDICTIONS,
     Atom,
+    CyclicConfidence,
     Rule,
     RuleConfig,
     RuleMetrics,
@@ -28,6 +29,7 @@ from ..rule import (
 )
 from .coverage_warning import HeadCoverageWarning
 from .rule_set import RuleSet
+from .sampled_confidence import SampledCyclicCounter
 
 __all__ = ["RuleEvaluator"]
 
@@ -56,6 +58,9 @@ class RuleEvaluator:
         self._coverage_warning = HeadCoverageWarning(config)
         self._scanner = ChainScanner(graph, paths=config.evaluation_paths)
         self._acyclic_index = graph.cached(AcyclicIndex)
+        self._sampled = SampledCyclicCounter(
+            graph, samples=config.confidence_samples, seed=config.seed
+        )
 
     def evaluate(self, rule: Rule) -> RuleMetrics:
         """Compute quality metrics for a single rule.
@@ -250,11 +255,19 @@ class RuleEvaluator:
         return self._scanner.scan_reversed_rows(signature, head_et, entities)
 
     def _evaluate_cyclic(self, rule: Rule) -> RuleMetrics:
-        """Evaluate a cyclic rule by counting groundings over every source."""
+        """Evaluate a cyclic rule over every source, or from sampled walks."""
         head_et = self._edge_type_of(rule.head)
-        num_predictions, support = self._scanner.scan_all_rows(
-            self._body_signature(rule), head_et
-        )
+        signature = self._body_signature(rule)
+        match self._config.cyclic_confidence:
+            case CyclicConfidence.EXACT:
+                num_predictions, support = self._scanner.scan_all_rows(
+                    signature, head_et
+                )
+            case CyclicConfidence.SAMPLED:
+                counts = self._sampled.count(signature, head_et)
+                num_predictions, support = counts.num_predictions, counts.support
+            case _ as unreachable:
+                assert_never(unreachable)
         return metrics_from_counts(
             num_predictions, support, self._graph.edge_count(head_et)
         )

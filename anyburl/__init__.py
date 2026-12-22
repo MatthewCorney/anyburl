@@ -57,7 +57,7 @@ from .prediction import (
     UnreachedRanking,
 )
 from .reinforced import LengthPolicy
-from .rule import Rule, RuleMetrics, RuleThresholds, RuleType
+from .rule import CyclicConfidence, Rule, RuleMetrics, RuleThresholds, RuleType
 from .rule_evaluation import RuleSet
 from .sampler import SamplingStrategy
 from .split import (
@@ -82,6 +82,7 @@ __all__ = [
     "AnytimeReport",
     "ConfidenceAggregation",
     "ConfigurationError",
+    "CyclicConfidence",
     "EdgeTypeTuple",
     "EdgeWeighting",
     "EntityScorer",

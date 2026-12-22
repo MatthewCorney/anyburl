@@ -29,6 +29,10 @@ In scope:
 - Object identity: by default a rule grounds a query only through body
   paths whose entities all differ (`PredictionConfig.grounding_paths`);
   `AnyBURLConfig.evaluation_paths` applies the same to rule confidence.
+- Cyclic rule confidence is counted exactly by default;
+  `AnyBURLConfig(cyclic_confidence=CyclicConfidence.SAMPLED)` estimates it,
+  as AnyBURL does, from one non-revisiting random walk per sampled start
+  entity at both ends of the body (`confidence_samples` starts per end).
 - Fixed aggregation of rule confidences (noisy-or, maximum, lexicographic)
   and a learned aggregator fitted on held-out triples.
 - `PopularityFallback` ranks candidates no rule reaches by how often they

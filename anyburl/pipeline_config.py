@@ -7,9 +7,11 @@ from .acyclic import AcyclicTriples
 from .core import DEFAULT_RANDOM_SEED, EdgeTypeTuple, PathKind
 from .exceptions import ConfigurationError
 from .rule import (
+    DEFAULT_CONFIDENCE_SAMPLES,
     DEFAULT_MIN_CONFIDENCE,
     DEFAULT_MIN_HEAD_COVERAGE,
     DEFAULT_MIN_SUPPORT,
+    CyclicConfidence,
     RuleConfig,
     RuleGeneralizer,
     RuleThresholds,
@@ -74,6 +76,11 @@ class AnyBURLConfig:
     evaluation_paths : PathKind
         Which body paths count when measuring rule confidence: every path,
         or only distinct-entity paths (object identity).
+    cyclic_confidence : CyclicConfidence
+        Whether cyclic rules are counted exactly or from sampled walks.
+    confidence_samples : int
+        Start entities drawn at each end of a cyclic body when
+        ``cyclic_confidence`` is ``SAMPLED``.
     max_ac1_length : int | None
         Longest AC1 rule body learned from walks, in atoms; ``None`` learns
         AC1 rules of every walk length. Longer AC1 bodies hold for almost
@@ -112,6 +119,8 @@ class AnyBURLConfig:
     min_head_coverage: float = DEFAULT_MIN_HEAD_COVERAGE
     per_type_thresholds: Mapping[RuleType, RuleThresholds] = field(default_factory=dict)
     evaluation_paths: PathKind = PathKind.ALL
+    cyclic_confidence: CyclicConfidence = CyclicConfidence.EXACT
+    confidence_samples: int = DEFAULT_CONFIDENCE_SAMPLES
 
     max_ac1_length: int | None = DEFAULT_MAX_AC1_LENGTH
     acyclic_samples_per_end: int = NO_ACYCLIC_SAMPLES
@@ -163,4 +172,7 @@ class AnyBURLConfig:
             min_head_coverage=self.min_head_coverage,
             per_type=self.per_type_thresholds,
             evaluation_paths=self.evaluation_paths,
+            cyclic_confidence=self.cyclic_confidence,
+            confidence_samples=self.confidence_samples,
+            seed=self.seed,
         )

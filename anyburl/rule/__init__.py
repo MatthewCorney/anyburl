@@ -1,9 +1,11 @@
 """Horn rules: their representation, quality metrics, floors and generalization."""
 
 from .config import (
+    DEFAULT_CONFIDENCE_SAMPLES,
     DEFAULT_MIN_CONFIDENCE,
     DEFAULT_MIN_HEAD_COVERAGE,
     DEFAULT_MIN_SUPPORT,
+    CyclicConfidence,
     RuleConfig,
     RuleThresholds,
 )
@@ -29,6 +31,7 @@ from .quality import (
 )
 
 __all__ = [
+    "DEFAULT_CONFIDENCE_SAMPLES",
     "DEFAULT_MIN_CONFIDENCE",
     "DEFAULT_MIN_HEAD_COVERAGE",
     "DEFAULT_MIN_SUPPORT",
@@ -37,6 +40,7 @@ __all__ = [
     "OBJECT_VARIABLE",
     "SUBJECT_VARIABLE",
     "Atom",
+    "CyclicConfidence",
     "PathStep",
     "Rule",
     "RuleConfig",
