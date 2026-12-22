@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Self
 
 from .acyclic import AcyclicTriples
 from .core import DEFAULT_RANDOM_SEED, EdgeTypeTuple, PathKind
@@ -33,6 +34,14 @@ DEFAULT_PIPELINE_SAMPLE_SIZE: int = 2000
 DEFAULT_PIPELINE_MAX_WALK_LENGTH: int = 4
 DEFAULT_PIPELINE_MAX_WALK_ATTEMPTS: int = 700
 DEFAULT_MAX_AC1_LENGTH: int = 1
+
+RECOMMENDED_SAMPLE_SIZE: int = 200
+RECOMMENDED_MAX_WALK_ATTEMPTS: int = 1000
+RECOMMENDED_MIN_WALK_LENGTH: int = 1
+RECOMMENDED_MAX_WALK_LENGTH: int = 5
+RECOMMENDED_ACYCLIC_SAMPLES: int = 10
+RECOMMENDED_MIN_CONFIDENCE: float = 0.0001
+NO_HEAD_COVERAGE_FLOOR: float = 0.0
 NO_ACYCLIC_SAMPLES: int = 0
 
 
@@ -136,6 +145,62 @@ class AnyBURLConfig:
                 f"got {self.acyclic_samples_per_end}"
             )
         self.generalizer()
+
+    @classmethod
+    def recommended(
+        cls,
+        target_edge_type: EdgeTypeTuple,
+        *,
+        inverse_edge_type: EdgeTypeTuple | None = None,
+        seed: int = DEFAULT_RANDOM_SEED,
+    ) -> Self:
+        """Return the settings that rank best on the standard benchmarks.
+
+        Rules up to five atoms from edge-uniform walks that never use the
+        sampled triple's own edge, acyclic rules from every target triple,
+        distinct-entity counting, a very low confidence floor and no
+        head-coverage floor: weak rules still order candidates that stronger
+        rules do not reach. Pair with
+        :meth:`AnytimeConfig.recommended` and
+        :meth:`PredictionConfig.recommended`.
+
+        Parameters
+        ----------
+        target_edge_type : EdgeTypeTuple
+            The relation to learn.
+        inverse_edge_type : EdgeTypeTuple | None
+            The reversed copy of ``target_edge_type``, if the graph stores
+            one, so walks also skip the sampled triple's reversed edge.
+        seed : int
+            Random seed for reproducibility.
+
+        Returns
+        -------
+        Self
+            The recommended configuration for ``target_edge_type``.
+        """
+        inverse = (
+            ()
+            if inverse_edge_type is None
+            else ((target_edge_type, inverse_edge_type),)
+        )
+        return cls(
+            sample_size=RECOMMENDED_SAMPLE_SIZE,
+            target_edge_type=target_edge_type,
+            max_walk_length=RECOMMENDED_MAX_WALK_LENGTH,
+            min_walk_length=RECOMMENDED_MIN_WALK_LENGTH,
+            max_walk_attempts=RECOMMENDED_MAX_WALK_ATTEMPTS,
+            walk_strategy=WalkStrategy.UNIFORM_EDGE,
+            walk_ending=WalkEnding.REACH_TAIL,
+            target_edge_use=TargetEdgeUse.EXCLUDED,
+            inverse_edge_types=inverse,
+            min_confidence=RECOMMENDED_MIN_CONFIDENCE,
+            min_head_coverage=NO_HEAD_COVERAGE_FLOOR,
+            evaluation_paths=PathKind.DISTINCT_ENTITIES,
+            acyclic_samples_per_end=RECOMMENDED_ACYCLIC_SAMPLES,
+            acyclic_triples=AcyclicTriples.EVERY_TRIPLE,
+            seed=seed,
+        )
 
     def generalizer(self) -> RuleGeneralizer:
         """Return the generalizer that turns walk paths into rules."""

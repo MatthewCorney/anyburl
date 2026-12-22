@@ -12,6 +12,12 @@ between their endpoints, generalizes the paths into Horn rules, scores the
 rules by counting their groundings, and uses the rules that pass their
 quality thresholds for explainable link prediction.
 
+Untyped benchmark graphs such as PyG's `WordNet18RR` and `FB15k_237` work
+directly through `AnyBURLModel`, which is used like PyG's KGE models
+(`TransE` and others). On the WN18RR test split the recommended settings
+score 0.495 MRR (published AnyBURL-23: 0.499); with
+`CyclicConfidence.SAMPLED` and a minute per relation, 0.498.
+
 ## Scope
 
 In scope:
@@ -58,6 +64,57 @@ Out of scope:
 - The torch walk engine is removed; walks use Numba only.
 
 ## Quickstart
+
+### PyG knowledge graph benchmarks
+
+```python
+from torch_geometric.datasets import WordNet18RR
+
+from anyburl import AnyBURLModel, AnytimeConfig, TripleTensors
+
+
+def split(data, mask):
+    edges = data.edge_index[:, mask]
+    return TripleTensors(edges[0], data.edge_type[mask], edges[1])
+
+
+def main():
+    data = WordNet18RR(root="data/WN18RR")[0]
+    train, valid, test = (
+        split(data, mask) for mask in (data.train_mask, data.val_mask, data.test_mask)
+    )
+    names = sorted(WordNet18RR.edge2id, key=WordNet18RR.edge2id.get)
+
+    model = AnyBURLModel(data.num_nodes, len(names), relation_names=names)
+    model.fit(
+        train.head_index, train.rel_type, train.tail_index,
+        anytime=AnytimeConfig.recommended(15.0),  # seconds per relation
+        num_workers=6,
+    )
+
+    mean_rank, mrr, hits_at_10 = model.test(
+        test.head_index, test.rel_type, test.tail_index, known=valid
+    )
+    print(f"MRR={mrr:.3f} Hits@10={hits_at_10:.3f}")
+    print(model(test.head_index[:5], test.rel_type[:5], test.tail_index[:5]))
+    strongest = sorted(model.rules_for(0), key=lambda pair: -pair[1].confidence)
+    for rule, metrics in strongest[:5]:
+        print(rule, f"conf={metrics.confidence:.2f}")
+
+
+if __name__ == "__main__":  # worker processes re-import this module
+    main()
+```
+
+`test` ranks filtered (other true answers are skipped), querying both the
+tail and the head of every triple, the usual protocol for rule learners;
+PyG's `KGEModel.test` ranks tails only, unfiltered. `model.evaluate` gives
+the full `LinkPredictionMetrics`. Every relation is learned with
+`AnyBURLConfig.recommended`, `AnytimeConfig.recommended` and scored with
+`PredictionConfig.recommended`, the settings behind the benchmark numbers.
+Use the same presets with `AnyBURL` on typed `HeteroData` graphs.
+
+### Typed `HeteroData` graphs
 
 The three blocks run in order in one session.
 
@@ -127,7 +184,7 @@ print(f"learned MRR={evaluator.evaluate(split.test_triples).mrr:.3f}")
 
 Everything in `anyburl.__all__` is the everyday API:
 
-- **Entry:** `AnyBURL`, `AnyBURLConfig`, `HeteroGraph`, `Triple`, `EdgeTypeTuple`, `QueryDirection`, `EntityScorer`, `PathKind`
+- **Entry:** `AnyBURL`, `AnyBURLConfig`, `AnyBURLModel`, `TripleTensors`, `HeteroGraph`, `Triple`, `EdgeTypeTuple`, `QueryDirection`, `EntityScorer`, `PathKind`
 - **Rules:** `Rule`, `RuleType`, `RuleMetrics`, `RuleSet`, `RuleThresholds`
 - **Config enums:** `SamplingStrategy`, `WalkStrategy`, `EdgeWeighting`, `AcyclicTriples`
 - **Prediction:** `PredictionConfig`, `ConfidenceAggregation`, `GroundingWeighting`, `Prediction`, `RuleFiring`, `RulePredictor`, `MultiRelationPredictor`
@@ -157,6 +214,7 @@ internal.
 | `pipeline` | `AnyBURL`: the end-to-end fit / predict / evaluate entry point |
 | `pipeline_config` | `AnyBURLConfig` and its defaults |
 | `parallel` | Learning several target relations at once on worker processes |
+| `kg/` | `AnyBURLModel` for untyped knowledge graphs given as PyG-style triples, and their conversion to `HeteroData` |
 | `graph` | `HeteroGraph` wrapper over PyG `HeteroData`, its derived-index cache, and edge-type helpers |
 | `sampler` | Target triple samplers and `build_triple_sampler` |
 | `walk/` | The Numba random walk engine and the `PathWalker` protocol |
