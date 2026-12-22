@@ -1,5 +1,7 @@
 """Tests for AnyBURLModel and the PyG-style triple conversion."""
 
+from dataclasses import replace
+
 import pytest
 import torch
 
@@ -12,6 +14,7 @@ from anyburl import (
 )
 from anyburl.exceptions import ConfigurationError, NotFittedError
 from anyburl.kg import ENTITY_TYPE, KnowledgeGraphSchema
+from anyburl.rule import RuleType
 from anyburl.walk import TargetEdgeUse
 
 NUM_ENTITIES = 30
@@ -30,7 +33,7 @@ def _ring_triples(relation: int, step: int, entities: torch.Tensor) -> TripleTen
     )
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def splits() -> tuple[TripleTensors, TripleTensors]:
     """Train on every ``knows`` and most ``likes``; hold out the last ``likes``.
 
@@ -43,8 +46,9 @@ def splits() -> tuple[TripleTensors, TripleTensors]:
     return train, _ring_triples(LIKES, 2, everyone[-HELD_OUT:])
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def model(splits: tuple[TripleTensors, TripleTensors]) -> AnyBURLModel:
+    """Fit once per module: the tests only read the fitted model."""
     train, _ = splits
     return AnyBURLModel(NUM_ENTITIES, len(NAMES), relation_names=NAMES).fit(
         train.head_index, train.rel_type, train.tail_index, anytime=SHORT_BUDGET
@@ -99,6 +103,18 @@ class TestAnyBURLModel:
 
         assert metrics.num_queries == 2 * HELD_OUT
         assert metrics.mrr == 1.0
+
+    def test_configure_adjusts_each_relations_settings(
+        self, splits: tuple[TripleTensors, TripleTensors]
+    ) -> None:
+        train, _ = splits
+        model = AnyBURLModel(
+            NUM_ENTITIES,
+            len(NAMES),
+            configure=lambda config: replace(config, acyclic_samples_per_end=0),
+        ).fit(train.head_index, train.rel_type, train.tail_index, anytime=SHORT_BUDGET)
+
+        assert all(rule.rule_type is not RuleType.ACYCLIC for rule, _ in model.rules)
 
     def test_unfitted_model_raises(
         self, splits: tuple[TripleTensors, TripleTensors]
